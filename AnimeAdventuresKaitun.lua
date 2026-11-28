@@ -2654,10 +2654,27 @@ local function TraitRerollCost(Source, UnitId)
 	return 1
 end
 
--- Send a Discord notification when a trait session finishes. Webhook can be
--- set as getgenv().Kaitun.Webhook (or Env.Webhook) and is optional. A Discord
--- user id in WebhookPing is mentioned only when the result is a Unique.
-local function SendWebhook(Text, PingWanted)
+-- Discord webhook: a rich embed styled like the in-game stats panel. Roblox
+-- asset ids are turned into thumbnail URLs; stat rows use matching emoji.
+local WebhookIcons = {
+	Compass = 137369120766463,
+	Gems = 71405874061254,
+	Rerolls = 99186363801156,
+	Remnants = 137988080790367,
+	Unique = 106165041836099,
+}
+
+local function RobloxIcon(AssetId)
+	return ("https://www.roblox.com/asset-thumbnail/image?assetId=%d&width=100&height=100&format=png")
+		:format(AssetId)
+end
+
+local function WebhookNumber(Value)
+	local Text = tostring(math.floor(tonumber(Value) or 0))
+	return (Text:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+end
+
+local function SendWebhook(Payload)
 	local Url = Config.Webhook
 	if type(Env.Webhook) == "string" and Env.Webhook ~= "" then
 		Url = Env.Webhook
@@ -2665,17 +2682,73 @@ local function SendWebhook(Text, PingWanted)
 	if type(Url) ~= "string" or Url == "" then
 		return
 	end
+	pcall(function()
+		HttpService:PostAsync(Url, HttpService:JSONEncode(Payload),
+			Enum.HttpContentType.ApplicationJson, false)
+	end)
+end
+
+-- Build the embed and post one trait-session result. Ping is only added on a
+-- Unique result.
+local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 	local Ping = Config.WebhookPing
 	if Env.WebhookPing ~= nil then
 		Ping = Env.WebhookPing
 	end
-	if PingWanted and type(Ping) == "string" and Ping ~= "" then
-		Text = ("<@%s> %s"):format(Ping, Text)
+	local Mention = ""
+	if GotUnique and type(Ping) == "string" and Ping ~= "" then
+		Mention = ("<@%s> "):format(Ping)
 	end
-	pcall(function()
-		HttpService:PostAsync(Url, HttpService:JSONEncode({ content = Text }),
-			Enum.HttpContentType.ApplicationJson, false)
-	end)
+
+	local Prof = Account.Profile()
+	local Items = (type(Prof.inventory) == "table"
+		and type(Prof.inventory.normal_items) == "table"
+		and Prof.inventory.normal_items) or {}
+	local Stats = {
+		("💎 %s"):format(WebhookNumber(Prof.gem_amount)),
+		("🪙 %s"):format(WebhookNumber(Prof.gold_amount)),
+		("🔮 %s"):format(WebhookNumber(Prof.trait_reroll_tokens)),
+		("⭐ %s"):format(WebhookNumber(Items.star_remnant)),
+		("✨ %s"):format(WebhookNumber(Items.star_remnant_limited)),
+	}
+
+	local Units = {}
+	for _, Unit in pairs(Account.Collection().owned_units or {}) do
+		if type(Unit) == "table" and Unit.unit_id then
+			local Traits = TraitLabels(UnitTraitList(Unit))
+			Units[#Units + 1] = ("`[%s]` %s%s"):format(
+				tostring(Unit.equipped_slot or "-"), Account.UnitName(Unit.unit_id),
+				#Traits > 0 and (" — " .. table.concat(Traits, ", ")) or "")
+		end
+		if #Units >= 12 then
+			break
+		end
+	end
+
+	local Embed = {
+		title = "Anime Adventures",
+		color = GotUnique and 0x2ECC71 or 0xE74C3C,
+		thumbnail = { url = RobloxIcon(WebhookIcons.Compass) },
+		fields = {
+			{ name = "User", value = ("%s%s (UserId: %s)"):format(
+				Mention, Player.Name, tostring(Player.UserId)), inline = false },
+			{ name = "Level", value = ("Lv %d · %s XP"):format(
+				Account.Level(), WebhookNumber(Prof.player_xp)), inline = false },
+			{ name = "Player Stats", value = table.concat(Stats, "\n"), inline = true },
+			{ name = "Trait Result", value = table.concat({
+				("Unit: %s"):format(Account.UnitName(UnitId)),
+				GotUnique and "GOT UNIQUE" or "NO UNIQUE",
+				("Rolls: %d"):format(Rolls),
+				("Traits: %s"):format(table.concat(Record.traits, ", ")),
+			}, "\n"), inline = true },
+			{ name = "Units", value = #Units > 0 and table.concat(Units, "\n") or "-", inline = false },
+		},
+		footer = { text = "AA Kaitun · " .. os.date("%Y-%m-%d %H:%M:%S") },
+	}
+	if GotUnique then
+		Embed.image = { url = RobloxIcon(WebhookIcons.Unique) }
+	end
+	SendWebhook({ content = Mention ~= "" and Mention or nil, embeds = { Embed } })
 end
 
 local function NextTraitSource(Res, Exhausted, UnitId)
@@ -2812,10 +2885,7 @@ function Lobby.AutoRollTraits(UnitId)
 	end
 	if not Record.notified and (Hit or Rolls > 0) then
 		Record.notified = true
-		SendWebhook(("AA Kaitun | %s (UserId: %s) | Unit: %s | %s | Rolls: %d | Traits: %s"):format(
-			Player.Name, tostring(Player.UserId), Account.UnitName(UnitId),
-			GotUnique and "GOT UNIQUE" or "NO UNIQUE", Rolls,
-			table.concat(Record.traits, ", ")), GotUnique)
+		SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 	end
 	State.TraitRoll[UnitId] = Record
 	SaveState()
