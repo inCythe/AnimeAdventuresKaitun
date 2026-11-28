@@ -141,17 +141,15 @@ Set `Webhook` to a Discord webhook URL. `WebhookPing` is optional — a Discord 
 
 The payload is a Discord **embed** styled like the in-game stats panel:
 
-- **Title:** `Anime Adventures`
+- **Title:** `**GOT UNIQUE**` (bold, main highlight) on Unique, `NO UNIQUE` otherwise
+- **Author:** `Anime Adventures`
 - **Color:** green on Unique, red on no-Unique
 - **Thumbnail:** Roblox Celestial Compass icon (converted from its `rbxassetid` to a Roblox asset-thumbnail URL). On Unique, an extra image shows the Roblox Unique icon.
 - **User:** `RobloxName (UserId: RobloxUserId)` — the `<@DiscordUserId> ` mention is sent in the message content only, and only on Unique.
 - **Level:** `Lv <level> · <xp> XP`
 - **Player Stats:** 💎 gems, 🪙 gold, 🔮 trait reroll tokens, ⭐ star remnants, ✨ limited remnants
-- **Trait Result:** unit name, `GOT UNIQUE` / `NO UNIQUE`, rolls spent, final trait names
-- **Units:** up to 12 owned units with their equipped slot and current traits
+- **Trait Result:** unit name and rolls spent
 - **Footer:** `AA Kaitun · <date/time>`
-
-It fires once per unit/result — both when Unique (or another kept trait) lands and when all reroll sources were exhausted without Unique.
 
 It fires once per unit/result — both when Unique (or another kept trait) lands and when all reroll sources were exhausted without Unique.
 
