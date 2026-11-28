@@ -137,17 +137,23 @@ Card order: **Compass** (picked unit name, auto-scaled to fit) → **Unique** �
 
 ## Discord webhook format
 
-Set `Webhook` to a Discord webhook URL. `WebhookPing` is optional — a Discord user id (the numeric ID, not a username), added as a `<@id>` mention at the start of the message.
+Set `Webhook` to a Discord webhook URL. `WebhookPing` is optional — a Discord user id (the numeric ID, not a username). The mention is added **only when the result is `GOT UNIQUE`**; `NO UNIQUE` messages never ping.
 
-The payload is a normal Discord `content` message. Exact text:
+The payload is a normal Discord `content` message. Exact text on Unique:
 
 ```
 <@123456789012345678> AA Kaitun | SnowZie003 (UserId: 12030924607) | Unit: Shadow Sorcerer (Incident) | GOT UNIQUE | Rolls: 34 | Traits: unique
 ```
 
-Without `WebhookPing`, the leading `<@id> ` is omitted. Fields, in order:
+And with no Unique:
 
-1. `<@DiscordUserId>` — only when `WebhookPing` is set
+```
+AA Kaitun | SnowZie003 (UserId: 12030924607) | Unit: Shadow Sorcerer (Incident) | NO UNIQUE | Rolls: 34 | Traits: ...
+```
+
+Fields, in order:
+
+1. `<@DiscordUserId>` — only when `WebhookPing` is set **and** Unique landed
 2. `AA Kaitun` — fixed prefix
 3. `RobloxName (UserId: RobloxUserId)`
 4. `Unit: <picked compass unit name>`

@@ -2656,8 +2656,8 @@ end
 
 -- Send a Discord notification when a trait session finishes. Webhook can be
 -- set as getgenv().Kaitun.Webhook (or Env.Webhook) and is optional. A Discord
--- user id in WebhookPing is added as a mention at the start of the message.
-local function SendWebhook(Text)
+-- user id in WebhookPing is mentioned only when the result is a Unique.
+local function SendWebhook(Text, PingWanted)
 	local Url = Config.Webhook
 	if type(Env.Webhook) == "string" and Env.Webhook ~= "" then
 		Url = Env.Webhook
@@ -2669,7 +2669,7 @@ local function SendWebhook(Text)
 	if Env.WebhookPing ~= nil then
 		Ping = Env.WebhookPing
 	end
-	if type(Ping) == "string" and Ping ~= "" then
+	if PingWanted and type(Ping) == "string" and Ping ~= "" then
 		Text = ("<@%s> %s"):format(Ping, Text)
 	end
 	pcall(function()
@@ -2815,7 +2815,7 @@ function Lobby.AutoRollTraits(UnitId)
 		SendWebhook(("AA Kaitun | %s (UserId: %s) | Unit: %s | %s | Rolls: %d | Traits: %s"):format(
 			Player.Name, tostring(Player.UserId), Account.UnitName(UnitId),
 			GotUnique and "GOT UNIQUE" or "NO UNIQUE", Rolls,
-			table.concat(Record.traits, ", ")))
+			table.concat(Record.traits, ", ")), GotUnique)
 	end
 	State.TraitRoll[UnitId] = Record
 	SaveState()
