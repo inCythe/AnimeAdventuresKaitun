@@ -2712,21 +2712,9 @@ local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 		("✨ %s"):format(WebhookNumber(Items.star_remnant_limited)),
 	}
 
-	local Units = {}
-	for _, Unit in pairs(Account.Collection().owned_units or {}) do
-		if type(Unit) == "table" and Unit.unit_id then
-			local Traits = TraitLabels(UnitTraitList(Unit))
-			Units[#Units + 1] = ("`[%s]` %s%s"):format(
-				tostring(Unit.equipped_slot or "-"), Account.UnitName(Unit.unit_id),
-				#Traits > 0 and (" — " .. table.concat(Traits, ", ")) or "")
-		end
-		if #Units >= 12 then
-			break
-		end
-	end
-
 	local Embed = {
-		title = "Anime Adventures",
+		title = GotUnique and "**GOT UNIQUE**" or "NO UNIQUE",
+		author = { name = "Anime Adventures" },
 		color = GotUnique and 0x2ECC71 or 0xE74C3C,
 		thumbnail = { url = RobloxIcon(WebhookIcons.Compass) },
 		fields = {
@@ -2737,11 +2725,8 @@ local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 			{ name = "Player Stats", value = table.concat(Stats, "\n"), inline = true },
 			{ name = "Trait Result", value = table.concat({
 				("Unit: %s"):format(Account.UnitName(UnitId)),
-				GotUnique and "GOT UNIQUE" or "NO UNIQUE",
 				("Rolls: %d"):format(Rolls),
-				("Traits: %s"):format(table.concat(Record.traits, ", ")),
 			}, "\n"), inline = true },
-			{ name = "Units", value = #Units > 0 and table.concat(Units, "\n") or "-", inline = false },
 		},
 		footer = { text = "AA Kaitun · " .. os.date("%Y-%m-%d %H:%M:%S") },
 	}
