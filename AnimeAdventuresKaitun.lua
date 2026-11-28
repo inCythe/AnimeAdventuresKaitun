@@ -282,20 +282,64 @@ local function AutoTraitEnabled()
 end
 
 -- getgenv().Kaitun overrides (same names people already use) ------------------
--- Wait for the real config instead of silently falling back to the built-in
--- default (elyssia). The config is also re-queued on teleport, but this guard
--- makes sure we never start with defaults if the user script loads a moment
--- later than the loader.
-local User = Env.Kaitun
-local ConfigDeadline = os.clock() + 60
-while type(User) ~= "table" and os.clock() < ConfigDeadline do
-	task.wait(0.2)
-	User = Env.Kaitun
+-- The ONLY thing ever written to disk is the user's getgenv config. It is
+-- stored as AAKaitun_<Username>.json so it survives teleports and executor
+-- getgenv wipes. A live getgenv change is written straight back to that file.
+local ConfigFile = "AAKaitun_" .. tostring(Player.Name) .. ".json"
+local LastConfigJson = nil
+
+local function ReadConfigFile()
+	if type(isfile) ~= "function" or type(readfile) ~= "function" then
+		return nil
+	end
+	local OkExists, Exists = pcall(function() return isfile(ConfigFile) end)
+	if not OkExists or not Exists then
+		return nil
+	end
+	local Ok, Data = pcall(function()
+		return HttpService:JSONDecode(readfile(ConfigFile))
+	end)
+	if Ok and type(Data) == "table" then
+		return Data
+	end
+	return nil
+end
+
+local function WriteConfigFile()
+	if type(Env.Kaitun) ~= "table" or type(writefile) ~= "function" then
+		return
+	end
+	local Ok, Json = pcall(function()
+		return HttpService:JSONEncode(Env.Kaitun)
+	end)
+	if not Ok or Json == LastConfigJson then
+		return
+	end
+	LastConfigJson = Json
+	pcall(function()
+		writefile(ConfigFile, Json)
+	end)
+end
+
+-- live getgenv config wins; the file is the fallback after a teleport
+local User = type(Env.Kaitun) == "table" and Env.Kaitun or ReadConfigFile()
+if type(Env.Kaitun) == "table" then
+	WriteConfigFile()
+elseif type(User) == "table" then
+	Env.Kaitun = User -- make the loaded file the live config too
 end
 if type(User) ~= "table" then
-	warn("[AA Kaitun] getgenv().Kaitun never appeared - aborting instead of using defaults")
+	warn("[AA Kaitun] no getgenv config and no " .. ConfigFile .. " - aborting")
 	return
 end
+
+-- keep the JSON in sync whenever the user changes getgenv().Kaitun
+local function SyncConfigFile()
+	if type(Env.Kaitun) == "table" then
+		WriteConfigFile()
+	end
+end
+SyncConfigFile()
 
 if type(User) == "table" then
 	local function Num(Value)
@@ -349,16 +393,24 @@ if not OkJson then
 	UserJson = "{}"
 end
 local BootCode = [[
--- keep the LIVE config if the executor preserved it across the teleport;
--- the embedded copy is only a fallback for executors that wipe getgenv
+-- Prefer the live config; else read AAKaitun_<Username>.json; embedded copy
+-- is only a last-resort fallback for executors without a file API.
 if type(getgenv().Kaitun) ~= "table" then
-  getgenv().Kaitun = game:GetService("HttpService"):JSONDecode(__CFG__)
+  local file = __CFG_FILE__
+  if type(isfile) == "function" and type(readfile) == "function" and isfile(file) then
+    local ok, data = pcall(function() return game:GetService("HttpService"):JSONDecode(readfile(file)) end)
+    if ok and type(data) == "table" then getgenv().Kaitun = data end
+  end
+  if type(getgenv().Kaitun) ~= "table" then
+    getgenv().Kaitun = game:GetService("HttpService"):JSONDecode(__CFG__)
+  end
 end
 local ok, src = pcall(game.HttpGet, game, __URL__)
 local fn = ok and type(src) == "string" and loadstring(src) or nil
 if fn then task.spawn(fn) else warn("[AA Kaitun] reload failed - HTTP fetch failed") end
 ]]
 BootCode = BootCode:gsub("__CFG__", function() return string.format("%q", UserJson) end)
+BootCode = BootCode:gsub("__CFG_FILE__", function() return string.format("%q", ConfigFile) end)
 BootCode = BootCode:gsub("__URL__", function() return string.format("%q", SCRIPT_URL) end)
 
 pcall(function()
@@ -4195,6 +4247,7 @@ function Lobby.Run()
 		if os.clock() - LastSettings >= 15 then
 			LastSettings = os.clock()
 			GameSettings.Ensure("Lobby")
+			SyncConfigFile()
 		end
 		if Env.AAKaitunStop then
 			Log("stop flag set - exiting")
@@ -5588,6 +5641,7 @@ function Match.Run()
 		if os.clock() - LastSettings >= 15 then
 			LastSettings = os.clock()
 			GameSettings.Ensure("Match")
+			SyncConfigFile()
 		end
 		if Env.AAKaitunStop then
 			Log("stop flag set - exiting")
