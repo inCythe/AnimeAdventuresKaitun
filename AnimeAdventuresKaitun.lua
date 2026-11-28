@@ -1232,10 +1232,16 @@ function UI.Overlay()
 
 	-- compass unit first, Unique second, then the rest in their original order
 	local ValueCompass = AddCard(1, "Compass", Icons.Compass)
-	-- unit names vary a lot in length: scale to fit instead of truncating
+	-- Unit names vary a lot in length. Anchor after the caption and fill the
+	-- remaining card width, scaling to fit, so small screens never clip it on
+	-- the right edge.
+	ValueCompass.AnchorPoint = Vector2.new(0, 0.5)
+	ValueCompass.Position = UDim2.new(0, 120, 0.5, 0)
+	ValueCompass.Size = UDim2.new(1, -134, 0, 26)
+	ValueCompass.TextXAlignment = Enum.TextXAlignment.Left
 	ValueCompass.TextScaled = true
 	ValueCompass.TextTruncate = Enum.TextTruncate.None
-	ValueCompass.Size = UDim2.new(1, -190, 0, 26)
+	ValueCompass.TextWrapping = false
 	local ValueUnique = AddCard(2, "Unique", "rbxassetid://106165041836099", nil, nil, true)
 	local ValueGems = AddCard(3, "Gems", Icons.Gems)
 	local ValueTokens = AddCard(4, "Reroll Tokens", Icons.Rerolls)
