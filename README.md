@@ -145,7 +145,7 @@ The payload is a Discord **embed** styled like the in-game stats panel:
 - **Author:** `Anime Adventures`
 - **Color:** green on Unique, red on no-Unique
 - **Thumbnail:** Roblox Celestial Compass icon (converted from its `rbxassetid` to a Roblox asset-thumbnail URL). On Unique, an extra image shows the Roblox Unique icon.
-- **User:** `RobloxName (UserId: RobloxUserId)` — the `<@DiscordUserId> ` mention is sent in the message content only, and only on Unique.
+- **User:** `RobloxName` — the `<@DiscordUserId> ` mention is sent in the message content only, and only on Unique.
 - **Level:** `Lv <level> · <xp> XP`
 - **Player Stats:** 💎 gems, 🪙 gold, 🔮 trait reroll tokens, ⭐ star remnants, ✨ limited remnants
 - **Trait Result:** unit name and rolls spent

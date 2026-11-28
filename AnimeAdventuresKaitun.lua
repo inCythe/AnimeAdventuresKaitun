@@ -2718,8 +2718,7 @@ local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 		color = GotUnique and 0x2ECC71 or 0xE74C3C,
 		thumbnail = { url = RobloxIcon(WebhookIcons.Compass) },
 		fields = {
-			{ name = "User", value = ("%s (UserId: %s)"):format(
-				Player.Name, tostring(Player.UserId)), inline = false },
+			{ name = "User", value = Player.Name, inline = false },
 			{ name = "Level", value = ("Lv %d · %s XP"):format(
 				Account.Level(), WebhookNumber(Prof.player_xp)), inline = false },
 			{ name = "Player Stats", value = table.concat(Stats, "\n"), inline = true },
