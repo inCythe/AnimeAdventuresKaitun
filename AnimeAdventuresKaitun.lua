@@ -244,6 +244,7 @@ local Config = {
 	QueueTimeout = 300,         -- leave the queue after 5 minutes still unjoined
 	MatchIdleTimeout = 300,     -- leave a match that never starts within 5 minutes
 	Webhook = nil,              -- Discord webhook URL for trait roll results
+	WebhookPing = nil,          -- Discord user id to <@ping> in the message
 
 	-- auto trait reroll (compass unit; Unique is always kept) ----------------
 	AutoTrait = true,
@@ -374,6 +375,7 @@ if type(User) == "table" then
 	if type(User.TraitSources) == "table" then Config.TraitSources = User.TraitSources end
 	if Num(User.TraitMinResources) then Config.TraitMinResources = math.floor(Num(User.TraitMinResources)) end
 	if User.Webhook ~= nil then Config.Webhook = tostring(User.Webhook) end
+	if User.WebhookPing ~= nil then Config.WebhookPing = tostring(User.WebhookPing) end
 end
 
 -- survive lobby <-> match teleports ------------------------------------------
@@ -2653,7 +2655,8 @@ local function TraitRerollCost(Source, UnitId)
 end
 
 -- Send a Discord notification when a trait session finishes. Webhook can be
--- set as getgenv().Kaitun.Webhook (or Env.Webhook) and is optional.
+-- set as getgenv().Kaitun.Webhook (or Env.Webhook) and is optional. A Discord
+-- user id in WebhookPing is added as a mention at the start of the message.
 local function SendWebhook(Text)
 	local Url = Config.Webhook
 	if type(Env.Webhook) == "string" and Env.Webhook ~= "" then
@@ -2661,6 +2664,13 @@ local function SendWebhook(Text)
 	end
 	if type(Url) ~= "string" or Url == "" then
 		return
+	end
+	local Ping = Config.WebhookPing
+	if Env.WebhookPing ~= nil then
+		Ping = Env.WebhookPing
+	end
+	if type(Ping) == "string" and Ping ~= "" then
+		Text = ("<@%s> %s"):format(Ping, Text)
 	end
 	pcall(function()
 		HttpService:PostAsync(Url, HttpService:JSONEncode({ content = Text }),
@@ -2802,8 +2812,8 @@ function Lobby.AutoRollTraits(UnitId)
 	end
 	if not Record.notified and (Hit or Rolls > 0) then
 		Record.notified = true
-		SendWebhook(("%s | %s | %s | %d roll(s) | %s"):format(
-			Player.Name, Account.UnitName(UnitId),
+		SendWebhook(("AA Kaitun | %s (UserId: %s) | Unit: %s | %s | Rolls: %d | Traits: %s"):format(
+			Player.Name, tostring(Player.UserId), Account.UnitName(UnitId),
 			GotUnique and "GOT UNIQUE" or "NO UNIQUE", Rolls,
 			table.concat(Record.traits, ", ")))
 	end

@@ -16,6 +16,7 @@ getgenv().Kaitun = {
 	AutoTrait = true,
 	TraitKeep = { "unique" },
 	Webhook = "https://discord.com/api/webhooks/...", -- optional trait result pings
+	WebhookPing = "123456789012345678", -- optional Discord user id to mention
 }
 
 loadstring(game:HttpGet("https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/loader.lua"))()
@@ -97,6 +98,7 @@ getgenv().Kaitun = {
 	TraitRollDelay = 0.25,
 	TraitChangeTimeout = 5,
 	Webhook = nil,             -- Discord webhook for trait results
+	WebhookPing = nil,         -- Discord user id added as <@id> mention
 
 	-- match placement --------------------------------------------------------
 	Percent = 5,               -- scan centre as % along the enemy path
@@ -117,7 +119,7 @@ getgenv().Kaitun = {
 }
 ```
 
-Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `HuntAtMinute`, `HuntAtMinute2`, `HuntAtMinute3`, `HuntAtMinute4`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`, `Webhook`. Everything else above is reference only — the script uses its own default.
+Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `HuntAtMinute`, `HuntAtMinute2`, `HuntAtMinute3`, `HuntAtMinute4`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`, `Webhook`, `WebhookPing`. Everything else above is reference only — the script uses its own default.
 
 ## Phases
 
@@ -132,6 +134,28 @@ Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`
 ## Stats screen
 
 Card order: **Compass** (picked unit name, auto-scaled to fit) → **Unique** → Gems → Reroll Tokens → Star Remnants → Limited Remnants.
+
+## Discord webhook format
+
+Set `Webhook` to a Discord webhook URL. `WebhookPing` is optional — a Discord user id (the numeric ID, not a username), added as a `<@id>` mention at the start of the message.
+
+The payload is a normal Discord `content` message. Exact text:
+
+```
+<@123456789012345678> AA Kaitun | SnowZie003 (UserId: 12030924607) | Unit: Shadow Sorcerer (Incident) | GOT UNIQUE | Rolls: 34 | Traits: unique
+```
+
+Without `WebhookPing`, the leading `<@id> ` is omitted. Fields, in order:
+
+1. `<@DiscordUserId>` — only when `WebhookPing` is set
+2. `AA Kaitun` — fixed prefix
+3. `RobloxName (UserId: RobloxUserId)`
+4. `Unit: <picked compass unit name>`
+5. `GOT UNIQUE` or `NO UNIQUE`
+6. `Rolls: <number of rerolls spent>`
+7. `Traits: <comma-separated final trait names>`
+
+It fires once per unit/result — both when Unique (or another kept trait) lands and when all reroll sources were exhausted without Unique.
 
 ## Runtime helpers
 
