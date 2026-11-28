@@ -139,27 +139,19 @@ Card order: **Compass** (picked unit name, auto-scaled to fit) → **Unique** �
 
 Set `Webhook` to a Discord webhook URL. `WebhookPing` is optional — a Discord user id (the numeric ID, not a username). The mention is added **only when the result is `GOT UNIQUE`**; `NO UNIQUE` messages never ping.
 
-The payload is a normal Discord `content` message. Exact text on Unique:
+The payload is a Discord **embed** styled like the in-game stats panel:
 
-```
-<@123456789012345678> AA Kaitun | SnowZie003 (UserId: 12030924607) | Unit: Shadow Sorcerer (Incident) | GOT UNIQUE | Rolls: 34 | Traits: unique
-```
+- **Title:** `Anime Adventures`
+- **Color:** green on Unique, red on no-Unique
+- **Thumbnail:** Roblox Celestial Compass icon (converted from its `rbxassetid` to a Roblox asset-thumbnail URL). On Unique, an extra image shows the Roblox Unique icon.
+- **User:** `RobloxName (UserId: RobloxUserId)` — the `<@DiscordUserId> ` mention is sent in the message content only, and only on Unique.
+- **Level:** `Lv <level> · <xp> XP`
+- **Player Stats:** 💎 gems, 🪙 gold, 🔮 trait reroll tokens, ⭐ star remnants, ✨ limited remnants
+- **Trait Result:** unit name, `GOT UNIQUE` / `NO UNIQUE`, rolls spent, final trait names
+- **Units:** up to 12 owned units with their equipped slot and current traits
+- **Footer:** `AA Kaitun · <date/time>`
 
-And with no Unique:
-
-```
-AA Kaitun | SnowZie003 (UserId: 12030924607) | Unit: Shadow Sorcerer (Incident) | NO UNIQUE | Rolls: 34 | Traits: ...
-```
-
-Fields, in order:
-
-1. `<@DiscordUserId>` — only when `WebhookPing` is set **and** Unique landed
-2. `AA Kaitun` — fixed prefix
-3. `RobloxName (UserId: RobloxUserId)`
-4. `Unit: <picked compass unit name>`
-5. `GOT UNIQUE` or `NO UNIQUE`
-6. `Rolls: <number of rerolls spent>`
-7. `Traits: <comma-separated final trait names>`
+It fires once per unit/result — both when Unique (or another kept trait) lands and when all reroll sources were exhausted without Unique.
 
 It fires once per unit/result — both when Unique (or another kept trait) lands and when all reroll sources were exhausted without Unique.
 
