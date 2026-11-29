@@ -1412,7 +1412,9 @@ function UI.Overlay()
 		local CompassPicked = CompassUnit ~= nil and type(SavedPick) == "string"
 			and SavedPick ~= "" and SavedPick:lower() == tostring(CompassUnit):lower()
 		local CompassChosen = CompassOwned or CompassPicked
-		local CompassColor = CompassChosen and Theme.Good or Theme.Bad
+		-- green only when the unit is actually in the collection; a pick that
+		-- has not become a unit yet stays red
+		local CompassColor = CompassOwned and Theme.Good or Theme.Bad
 		local CompassCount = tonumber(Items[Config.CompassId])
 		if CompassChosen then
 			ValueCompass.Text = Pretty(Account.UnitName(CompassUnit))
