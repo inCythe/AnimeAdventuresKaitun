@@ -24,13 +24,9 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/inCythe/AnimeAdventur
 
 The loader pulls the script from GitHub on every run and after every teleport. No local executor script copy is used.
 
-## Standalone auto-placer
+## Standalone auto-placer (local only)
 
-`auto_placev2.lua` is a separate, standalone auto-place script. Paste it into your executor **while in a match** — it does not need the Kaitun script and writes no config/state files. It reads the placement tunables from `getgenv().Kaitun` and stops with `getgenv().AutoPlaceV2Stop = true`.
-
-```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/auto_placev2.lua"))()
-```
+`auto_placev2.lua` is a separate, standalone auto-place script kept only in this local workspace — it is **not published** to this repo. Paste it into your executor **while in a match** — it does not need the Kaitun script and writes no config/state files. It reads the placement tunables from `getgenv().Kaitun` and stops with `getgenv().AutoPlaceV2Stop = true`.
 
 It handles lane scanning, node selection, placing combat units then farms, spawn-cap discovery, and upgrades. The main Kaitun script keeps its own placement code; the two are independent.
 
