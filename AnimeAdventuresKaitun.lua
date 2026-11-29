@@ -1863,6 +1863,7 @@ local GameSettings = {
 		{ "disable_effects", true },
 		{ "show_overheads", false },
 		{ "disable_auto_open_overhead", true },
+		{ "show_all_unit_health", false },
 	},
 }
 
