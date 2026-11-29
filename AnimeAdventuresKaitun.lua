@@ -1241,7 +1241,6 @@ function UI.Overlay()
 	ValueCompass.TextXAlignment = Enum.TextXAlignment.Left
 	ValueCompass.TextScaled = true
 	ValueCompass.TextTruncate = Enum.TextTruncate.None
-	ValueCompass.TextWrapping = false
 	local ValueUnique = AddCard(2, "Unique", "rbxassetid://106165041836099", nil, nil, true)
 	local ValueGems = AddCard(3, "Gems", Icons.Gems)
 	local ValueTokens = AddCard(4, "Reroll Tokens", Icons.Rerolls)
