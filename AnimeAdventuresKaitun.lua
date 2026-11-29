@@ -1362,7 +1362,7 @@ function UI.Overlay()
 			return "Yes", Theme.Good
 		end
 		local Count = tonumber(Account.Profile().total_trait_rerolls) or 0
-		return tostring(Count), Theme.Bad
+		return tostring(Count), Count > 0 and Theme.Bad or Theme.Muted
 	end
 
 	-- "shadow_sorcerer" / "Shadow sorcerer" -> "Shadow Sorcerer"
