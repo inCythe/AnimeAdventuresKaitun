@@ -4721,8 +4721,11 @@ function Match.DiscoverCaps()
 
 	local Resolved, Failed = 0, {}
 	for Uuid, Slot in pairs(Match.Slots) do
-		if Match.Caps[Uuid] == nil then
-			local UnitId = UnitIdForUuid(Uuid)
+		local UnitIdHere = UnitIdForUuid(Uuid)
+		local DataDef = Units[UnitIdHere]
+		if Match.Caps[Uuid] == nil
+			and (type(DataDef) ~= "table" or type(DataDef.spawn_cap) ~= "number") then
+			local UnitId = UnitIdHere
 			local Selected = false
 			-- same select-and-press technique the group joiner uses
 			pcall(function()
@@ -4784,14 +4787,16 @@ function Match.SpawnCap(UnitId, Uuid)
 			return 1
 		end
 	end
-	-- the UI only shows the real cap while the slot is selected, so use the
-	-- value resolved by Match.DiscoverCaps() (verified against unit_id)
+	-- authoritative cap lives in the unit data (Units[id].spawn_cap); this was
+	-- verified against the game UI for every equipped unit. Only units whose
+	-- data has no spawn_cap field fall back to the UI value resolved once.
+	local Def = Units[UnitId]
+	local DataCap = type(Def) == "table" and Def.spawn_cap or nil
+	if type(DataCap) == "number" then
+		return DataCap
+	end
 	if Uuid and Match.Caps[Uuid] then
 		return Match.Caps[Uuid]
-	end
-	local Def = Units[UnitId]
-	if type(Def) == "table" and type(Def.spawn_cap) == "number" then
-		return Def.spawn_cap
 	end
 	return nil
 end
