@@ -2727,41 +2727,34 @@ local function SendWebhook(Payload)
 	LogT("Webhook", "send failed - check the URL and the executor's HTTP access")
 end
 
--- Bottom field of the embed. A session can be hundreds of rolls, so show all
--- distinct traits seen (with the roll each first appeared) plus the final set
--- and only the last few roll-by-roll results. A single reroll can land TWO
--- traits (e.g. Unique + Celestial), so every entry holds the whole label list.
+-- Every roll result in one code block, used as the embed DESCRIPTION (a field
+-- is capped at 1024 chars, a description at 4096, and a whole message at 6000).
+-- A single reroll can land TWO traits (e.g. Unique + Celestial), so each line
+-- holds the full label list. Only a truly huge session drops its oldest lines.
 local function TraitLogValue(Record)
-	local Lines = {}
-
-	local Seen = type(Record.traitSeen) == "table" and Record.traitSeen or {}
-	if #Seen > 0 then
-		local Parts = {}
-		for Index, Entry in ipairs(Seen) do
-			if Index > 25 then
-				Parts[#Parts + 1] = ("+%d more"):format(#Seen - 25)
-				break
-			end
-			Parts[#Parts + 1] = ("%s (`%d`)"):format(Entry.label, Entry.n or 0)
-		end
-		Lines[#Lines + 1] = "Seen: " .. table.concat(Parts, ", ")
-	end
-
-	local Final = type(Record.traits) == "table" and Record.traits or {}
-	Lines[#Lines + 1] = "Final: " .. (#Final > 0 and table.concat(Final, ", ") or "none")
-
 	local Log = type(Record.rollLog) == "table" and Record.rollLog or {}
-	local First = math.max(1, #Log - 2)
-	if First > 1 then
-		Lines[#Lines + 1] = ("... %d earlier result(s)"):format(First - 1)
+	local Lines = {}
+	for _, Entry in ipairs(Log) do
+		Lines[#Lines + 1] = ("%4d  %s"):format(Entry.n or 0, Entry.text or "none")
 	end
-	for Index = First, #Log do
-		local Entry = Log[Index]
-		Lines[#Lines + 1] = ("`%d` %s"):format(Entry.n or 0, Entry.text or "none")
+	if #Lines == 0 then
+		return "```\nno rolls\n```"
 	end
-
-	local Value = table.concat(Lines, "\n")
-	return #Value > 1015 and (Value:sub(1, 1012) .. "...") or Value
+	-- description max is 4096; leave room for the fences and the other fields
+	local Max, Used, Start = 4000, 0, 1
+	for Index = #Lines, 1, -1 do
+		local Size = #Lines[Index] + 1
+		if Used + Size > Max then
+			Start = Index + 1
+			break
+		end
+		Used += Size
+	end
+	local Body = table.concat(Lines, "\n", Start)
+	if Start > 1 then
+		Body = ("... %d earlier result(s) omitted (Discord limit)\n"):format(Start - 1) .. Body
+	end
+	return "```\n" .. Body .. "\n```"
 end
 
 -- Build the embed and post one trait-session result. Ping is only added on a
@@ -2792,6 +2785,7 @@ local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 		title = GotUnique and "**GOT UNIQUE**" or "NO UNIQUE",
 		author = { name = "Anime Adventures" },
 		color = GotUnique and 0x2ECC71 or 0xE74C3C,
+		description = TraitLogValue(Record),
 		thumbnail = { url = RobloxIcon(WebhookIcons.Compass) },
 		fields = {
 			{ name = "User", value = Player.Name, inline = false },
@@ -2802,7 +2796,6 @@ local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 				("Unit: %s"):format(Account.UnitName(UnitId)),
 				("Rolls: %d"):format(Rolls),
 			}, "\n"), inline = true },
-			{ name = "Traits Rolled", value = TraitLogValue(Record), inline = false },
 		},
 		footer = { text = "AA Kaitun · " .. os.date("%Y-%m-%d %H:%M:%S") },
 	}
@@ -2858,20 +2851,12 @@ function Lobby.AutoRollTraits(UnitId)
 	end
 	local Uuid = Copy.Uuid
 
-	-- Full trait history for the webhook. A single reroll can land two traits
-	-- (e.g. Unique + Celestial), so keep the whole label list per result, and
-	-- also record every distinct trait ever seen with its first roll so a
-	-- 100-roll session still fits in one Discord field.
-	local RollLog, SeenOrder, SeenSet = {}, {}, {}
+	-- Full trait history for the webhook code block. A single reroll can land
+	-- two traits (e.g. Unique + Celestial), so keep the whole label list.
+	local RollLog = {}
 	local function NoteTraits(RollNumber, List)
 		local Labels = TraitLabels(List)
 		local Text = #Labels > 0 and table.concat(Labels, ", ") or "none"
-		for _, Label in ipairs(Labels) do
-			if not SeenSet[Label] then
-				SeenSet[Label] = true
-				SeenOrder[#SeenOrder + 1] = { label = Label, n = RollNumber }
-			end
-		end
 		local Last = RollLog[#RollLog]
 		if Last and Last.text == Text then
 			return -- unchanged set, no need to repeat it
@@ -2968,7 +2953,6 @@ function Lobby.AutoRollTraits(UnitId)
 		traits = TraitLabels(UnitTraitList(Copy.Unit)),
 		rolls = Rolls,
 		rollLog = RollLog,
-		traitSeen = SeenOrder,
 	}
 	if Hit then
 		Record.doneAt = os.time() -- only stop future visits when it landed
