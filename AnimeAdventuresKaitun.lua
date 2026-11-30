@@ -5591,14 +5591,51 @@ function Match.Votes()
 	end
 end
 
+-- The lobby stamps State.Current before teleporting, but State is in-memory
+-- only: SaveState/LoadState are no-ops and the whole script is re-fetched over
+-- HTTP on every teleport. A fresh match therefore always has State.Current ==
+-- nil. Blindly defaulting to "story" there made act 6 vote-lose at wave 6
+-- forever, so it was never cleared and Infinite was never reached. Recover the
+-- run kind from the level we are actually playing instead.
+function Match.RunKind()
+	local Saved = State.Current
+	if type(Saved) == "table" and Saved.Kind then
+		return Saved.Kind
+	end
+	local LevelData = Loader.LevelData
+	local Gamemode = LevelData and LevelData._gamemode
+	if Gamemode == "challenge" then
+		return "challenge"
+	end
+	-- the game's own gamemode values (verified in srcref): "challenge",
+	-- "infinite", "infinite_tower", "raid", "story". Act 6 is "story" like any
+	-- other act, so it still needs the level-id check below.
+	if Gamemode == "infinite" or Gamemode == "infinite_tower" then
+		return "infinite"
+	end
+	local Id = LevelData and tostring(LevelData.id or "")
+	if Id ~= "" then
+		if Id == Lobby.Act6Stage() then
+			return "act6"
+		end
+		if Id == Lobby.InfiniteStage() then
+			return "infinite"
+		end
+		if Id == Lobby.StoryStage() then
+			return "story"
+		end
+	end
+	return nil
+end
+
 function Match.Decide()
-	local Current = State.Current or { Kind = "story" }
+	local Kind = Match.RunKind() or "story"
 	local Gamemode = Loader.LevelData and Loader.LevelData._gamemode
-	if Current.Kind == "challenge" or Gamemode == "challenge" then
+	if Kind == "challenge" or Gamemode == "challenge" then
 		LogT("End", "challenge finished -> leave")
 		return "leave"
 	end
-	if Current.Kind == "act6" then
+	if Kind == "act6" then
 		LogT("End", "act 6 cleared -> leave")
 		return "leave"
 	end
@@ -5611,7 +5648,7 @@ function Match.Decide()
 		LogT("End", "trait reroll pending -> leave")
 		return "leave"
 	end
-	if Current.Kind == "story" and Account.Level() >= Config.TargetLevel then
+	if Kind == "story" and Account.Level() >= Config.TargetLevel then
 		LogT("End", "target level reached -> leave")
 		return "leave"
 	end
@@ -5623,7 +5660,7 @@ function Match.Decide()
 		LogT("End", "challenge reset reached during match -> leave to queue")
 		return "leave"
 	end
-	Why("decide:replay", "match kind %s: nothing due - replaying loop", tostring(Current.Kind))
+	Why("decide:replay", "match kind %s: nothing due - replaying loop", Kind)
 	return "replay"
 end
 
@@ -5657,7 +5694,8 @@ function Match.Finish()
 end
 
 function Match.Run()
-	LogT("Match", "entered match mode")
+	LogT("Match", "entered match mode | kind=%s level=%s",
+		tostring(Match.RunKind()), tostring(Loader.LevelData and Loader.LevelData.id))
 	if Config.FpsBoost then
 		Fps.Apply() -- optimizer runs in matches only, never in the lobby
 	end
@@ -5696,9 +5734,9 @@ function Match.Run()
 		end)
 	end
 
-	-- the lobby stores the run kind here before teleporting; it can be nil on a
-	-- manual join, so always fall back to an empty table
-	local Current = State.Current or {}
+	-- State.Current is in-memory only and does NOT survive the teleport (the
+	-- script is re-fetched over HTTP). The run kind is recovered from the level
+	-- itself on every check - see Match.RunKind.
 	local Handled = false
 	local LoseVoted = false
 	local LastUi = 0
@@ -5748,11 +5786,12 @@ function Match.Run()
 				Match.HuntSeen = true
 			end
 			-- act 6 is a full clear and challenges must be completed: never
-			-- vote lose there. Check the game's own gamemode too, so a stale
-			-- or missing saved run kind can't make us lose a challenge.
+			-- vote lose there. The saved run kind is gone after the teleport,
+			-- so Match.RunKind re-derives it from the level being played.
+			local RunKind = Match.RunKind()
 			local Gamemode = Loader.LevelData and Loader.LevelData._gamemode
-			local IsChallenge = Current.Kind == "challenge" or Gamemode == "challenge"
-			if not LoseVoted and Config.LoseWave > 0 and Current.Kind ~= "act6"
+			local IsChallenge = RunKind == "challenge" or Gamemode == "challenge"
+			if not LoseVoted and Config.LoseWave > 0 and RunKind ~= "act6"
 				and not IsChallenge then
 				local Wave = Match.Wave()
 				if Wave and Wave >= Config.LoseWave then
