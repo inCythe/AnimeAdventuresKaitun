@@ -2690,10 +2690,41 @@ local function SendWebhook(Payload)
 	if type(Url) ~= "string" or Url == "" then
 		return
 	end
-	pcall(function()
-		HttpService:PostAsync(Url, HttpService:JSONEncode(Payload),
-			Enum.HttpContentType.ApplicationJson, false)
+	local OkBody, Body = pcall(function()
+		return HttpService:JSONEncode(Payload)
 	end)
+	if not OkBody then
+		LogT("Webhook", "encode failed: %s", tostring(Body))
+		return
+	end
+	if pcall(function()
+		HttpService:PostAsync(Url, Body, Enum.HttpContentType.ApplicationJson, false)
+	end) then
+		LogT("Webhook", "trait result sent")
+		return
+	end
+	-- some executors block HttpService; fall back to their HTTP function
+	local Helpers = {
+		{ "request", type(request) == "function" and request or nil },
+		{ "syn.request", type(syn) == "table" and type(syn.request) == "function" and syn.request or nil },
+		{ "http_request", type(http_request) == "function" and http_request or nil },
+	}
+	for _, Entry in ipairs(Helpers) do
+		if Entry[2] then
+			local OkReq, Resp = pcall(Entry[2], {
+				Url = Url,
+				Method = "POST",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = Body,
+			})
+			local Status = type(Resp) == "table" and tonumber(Resp.StatusCode) or nil
+			if OkReq and (not Status or (Status >= 200 and Status < 300)) then
+				LogT("Webhook", "trait result sent via %s", Entry[1])
+				return
+			end
+		end
+	end
+	LogT("Webhook", "send failed - check the URL and the executor's HTTP access")
 end
 
 -- Build the embed and post one trait-session result. Ping is only added on a
@@ -2775,8 +2806,16 @@ function Lobby.AutoRollTraits(UnitId)
 		return -- once per unit, even across teleports
 	end
 
+	-- HasUnit() also matches _hatched_unit_stats, so right after hunting the
+	-- unit can be "owned" before collection.owned_units replicates. Without
+	-- this wait TraitCopy returns nil and the roll (and its webhook) is skipped.
 	local Copy = TraitCopy(UnitId)
 	if not Copy then
+		Account.WaitCollection(12)
+		Copy = TraitCopy(UnitId)
+	end
+	if not Copy then
+		LogT("Trait", "%s not in collection yet - skipping roll", Account.UnitName(UnitId))
 		return
 	end
 	local Uuid = Copy.Uuid
@@ -2870,20 +2909,28 @@ function Lobby.AutoRollTraits(UnitId)
 	if Hit then
 		Record.doneAt = os.time() -- only stop future visits when it landed
 	end
-	-- notify once per unit/result, including the "rolled out, no unique" case
+	-- Notify for each DISTINCT final result. The old "notified once ever"
+	-- flag silently swallowed the GOT UNIQUE webhook whenever an earlier
+	-- session had already reported NO UNIQUE on the same unit.
 	local Prev = State.TraitRoll[UnitId]
-	if Prev and Prev.notified then
-		Record.notified = true
-	end
-	if not Record.notified and (Hit or Rolls > 0) then
+	local Signature = ("%s|%d|%s"):format(tostring(GotUnique), Rolls,
+		table.concat(Record.traits, ","))
+	if (Hit or Rolls > 0) and Signature ~= (Prev and Prev.signature) then
+		Record.signature = Signature
 		Record.notified = true
 		SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
+	elseif Prev then
+		Record.signature = Prev.signature
+		Record.notified = Prev.notified
 	end
 	State.TraitRoll[UnitId] = Record
 	SaveState()
 	Log("traits for %s: %s (%d roll(s), unique=%s%s)", Account.UnitName(UnitId),
 		table.concat(Record.traits, ", "), Rolls, tostring(GotUnique),
 		Hit and "" or " - will retry next lobby visit")
+	-- the compass unit can arrive with the traits rolled (hunt path) or gain
+	-- Unique here; re-equip now so the freshly rolled unit actually plays
+	Lobby.EquipTeam()
 end
 
 
@@ -3299,8 +3346,10 @@ function Lobby.Hunt()
 	while Rolls < Config.MaxHuntRolls do
 		if Account.HasUnit(Target) then
 			LogT("Hunt", "got %s after %d roll(s)", Account.UnitName(Target), Rolls)
-			Lobby.AutoRollTraits(Target) -- roll for Unique as soon as it drops
+			-- HasUnit can match the hatch ledger before the collection copies
+			-- over; wait for replication first so the roll (and webhook) runs.
 			SellAfterSummon(LastHatch, LastCount)
+			Lobby.AutoRollTraits(Target) -- roll for Unique as soon as it drops
 			return true
 		end
 		if Account.Gems() - Cost < Config.KeepGems then
@@ -3537,7 +3586,15 @@ function Lobby.EquipTeam()
 		end
 	end
 
-	-- configured team first, in order
+	-- The compass unit is the whole point of the hunt + trait rolls, so it
+	-- always gets a slot once owned. A freshly hatched level-1 unit never
+	-- reaches the top-6 DPS ranking below, which is why it was left out.
+	local Compass = Account.CompassUnit()
+	if Compass and Account.HasUnit(Compass) then
+		Add(Compass)
+	end
+
+	-- configured team next, in order
 	if type(Config.Team) == "table" then
 		for _, Id in ipairs(Config.Team) do
 			Add(Id)
@@ -4121,6 +4178,8 @@ function Lobby.Plan()
 	end
 	if Lobby.NeedTraitRoll() then
 		Lobby.AutoRollTraits(Account.CompassUnit())
+		Lobby.EquipTeam()
+		Lobby.AutoSell()
 		return "traits"
 	end
 
