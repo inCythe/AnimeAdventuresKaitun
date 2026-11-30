@@ -2727,6 +2727,26 @@ local function SendWebhook(Payload)
 	LogT("Webhook", "send failed - check the URL and the executor's HTTP access")
 end
 
+-- Bottom field of the embed: every distinct trait set seen during the session.
+-- A single reroll can land TWO traits at once (e.g. Unique + Celestial), so an
+-- entry holds the whole label list, not just the first kept trait.
+local function TraitLogValue(Record)
+	local Lines = {}
+	for _, Entry in ipairs(type(Record.rollLog) == "table" and Record.rollLog or {}) do
+		Lines[#Lines + 1] = ("`%d` %s"):format(Entry.n or 0, Entry.text or "none")
+	end
+	if #Lines == 0 then
+		local Final = type(Record.traits) == "table" and Record.traits or {}
+		return #Final > 0 and table.concat(Final, ", ") or "none"
+	end
+	if #Lines > 8 then
+		local Extra = #Lines - 8
+		Lines = { ("... %d earlier result(s)"):format(Extra), table.unpack(Lines, Extra + 1) }
+	end
+	local Value = table.concat(Lines, "\n")
+	return #Value > 1000 and (Value:sub(1, 997) .. "...") or Value
+end
+
 -- Build the embed and post one trait-session result. Ping is only added on a
 -- Unique result.
 local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
@@ -2765,6 +2785,7 @@ local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 				("Unit: %s"):format(Account.UnitName(UnitId)),
 				("Rolls: %d"):format(Rolls),
 			}, "\n"), inline = true },
+			{ name = "Traits Rolled", value = TraitLogValue(Record), inline = false },
 		},
 		footer = { text = "AA Kaitun · " .. os.date("%Y-%m-%d %H:%M:%S") },
 	}
@@ -2820,12 +2841,26 @@ function Lobby.AutoRollTraits(UnitId)
 	end
 	local Uuid = Copy.Uuid
 
+	-- Full trait history for the webhook. A single reroll can land two traits
+	-- (e.g. Unique + Celestial), so keep the whole label list per result.
+	local RollLog = {}
+	local function NoteTraits(RollNumber, List)
+		local Labels = TraitLabels(List)
+		local Text = #Labels > 0 and table.concat(Labels, ", ") or "none"
+		local Last = RollLog[#RollLog]
+		if Last and Last.text == Text then
+			return -- unchanged set, no need to repeat it
+		end
+		RollLog[#RollLog + 1] = { n = RollNumber, text = Text }
+	end
+
 	local Current = UnitTraitList(Copy.Unit)
 	local Hit = KeptTrait(Current)
 	if Hit then
 		State.TraitRoll[UnitId] = {
 			doneAt = os.time(), gotUnique = Hit.id == "unique",
 			traits = TraitLabels(Current), rolls = 0,
+			rollLog = { { n = 0, text = table.concat(TraitLabels(Current), ", ") } },
 		}
 		SaveState()
 		Log("%s already has %s - skipping trait rolls", Account.UnitName(UnitId), Hit.id)
@@ -2889,6 +2924,7 @@ function Lobby.AutoRollTraits(UnitId)
 		Rolls += 1
 		Copy = TraitCopy(UnitId) or Copy
 		Current = UnitTraitList(Copy.Unit)
+		NoteTraits(Rolls, Current)
 		Hit = KeptTrait(Current)
 		if Hit then
 			GotUnique = Hit.id == "unique"
@@ -2900,11 +2936,13 @@ function Lobby.AutoRollTraits(UnitId)
 	Copy = TraitCopy(UnitId) or Copy
 	Current = UnitTraitList(Copy.Unit)
 	Hit = KeptTrait(Current)
+	NoteTraits(Rolls, Current)
 	GotUnique = Hit and Hit.id == "unique" or false
 	local Record = {
 		gotUnique = GotUnique,
 		traits = TraitLabels(UnitTraitList(Copy.Unit)),
 		rolls = Rolls,
+		rollLog = RollLog,
 	}
 	if Hit then
 		Record.doneAt = os.time() -- only stop future visits when it landed
