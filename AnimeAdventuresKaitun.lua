@@ -2727,34 +2727,27 @@ local function SendWebhook(Payload)
 	LogT("Webhook", "send failed - check the URL and the executor's HTTP access")
 end
 
--- Every roll result in one code block, used as the embed DESCRIPTION (a field
--- is capped at 1024 chars, a description at 4096, and a whole message at 6000).
--- A single reroll can land TWO traits (e.g. Unique + Celestial), so each line
--- holds the full label list. Only a truly huge session drops its oldest lines.
-local function TraitLogValue(Record)
-	local Log = type(Record.rollLog) == "table" and Record.rollLog or {}
-	local Lines = {}
-	for _, Entry in ipairs(Log) do
-		Lines[#Lines + 1] = ("%4d  %s"):format(Entry.n or 0, Entry.text or "none")
+-- Compact tally: "1x Divine, 4x Superior T3, 2x Unique, 2x Celestial".
+-- Double traits count once per label, so a roll landing Unique + Celestial
+-- adds one to both. Sorted by count so the traits that came up most lead.
+local function TraitRollSummary(Record)
+	local Counts = type(Record.traitCounts) == "table" and Record.traitCounts or {}
+	local List = {}
+	for Label, Count in pairs(Counts) do
+		List[#List + 1] = { label = Label, count = Count }
 	end
-	if #Lines == 0 then
-		return "```\nno rolls\n```"
-	end
-	-- description max is 4096; leave room for the fences and the other fields
-	local Max, Used, Start = 4000, 0, 1
-	for Index = #Lines, 1, -1 do
-		local Size = #Lines[Index] + 1
-		if Used + Size > Max then
-			Start = Index + 1
-			break
+	table.sort(List, function(A, B)
+		if A.count ~= B.count then
+			return A.count > B.count
 		end
-		Used += Size
+		return A.label < B.label
+	end)
+	local Parts = {}
+	for _, Entry in ipairs(List) do
+		Parts[#Parts + 1] = ("%dx %s"):format(Entry.count, Entry.label)
 	end
-	local Body = table.concat(Lines, "\n", Start)
-	if Start > 1 then
-		Body = ("... %d earlier result(s) omitted (Discord limit)\n"):format(Start - 1) .. Body
-	end
-	return "```\n" .. Body .. "\n```"
+	local Text = table.concat(Parts, ", ")
+	return #Text > 0 and (Text:sub(1, 1000) .. (#Text > 1000 and "..." or "")) or "none"
 end
 
 -- Build the embed and post one trait-session result. Ping is only added on a
@@ -2785,7 +2778,6 @@ local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 		title = GotUnique and "**GOT UNIQUE**" or "NO UNIQUE",
 		author = { name = "Anime Adventures" },
 		color = GotUnique and 0x2ECC71 or 0xE74C3C,
-		description = TraitLogValue(Record),
 		thumbnail = { url = RobloxIcon(WebhookIcons.Compass) },
 		fields = {
 			{ name = "User", value = Player.Name, inline = false },
@@ -2796,6 +2788,7 @@ local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 				("Unit: %s"):format(Account.UnitName(UnitId)),
 				("Rolls: %d"):format(Rolls),
 			}, "\n"), inline = true },
+			{ name = "Rolled", value = TraitRollSummary(Record), inline = false },
 		},
 		footer = { text = "AA Kaitun · " .. os.date("%Y-%m-%d %H:%M:%S") },
 	}
@@ -2851,17 +2844,18 @@ function Lobby.AutoRollTraits(UnitId)
 	end
 	local Uuid = Copy.Uuid
 
-	-- Full trait history for the webhook code block. A single reroll can land
-	-- two traits (e.g. Unique + Celestial), so keep the whole label list.
-	local RollLog = {}
+	-- Tally of traits produced by the rolls. Double traits count once per
+	-- label, so a roll landing Unique + Celestial adds one to both. Counting
+	-- only on NEW roll numbers avoids double-counting the final re-read.
+	local TraitCounts, LastCountedRoll = {}, -1
 	local function NoteTraits(RollNumber, List)
-		local Labels = TraitLabels(List)
-		local Text = #Labels > 0 and table.concat(Labels, ", ") or "none"
-		local Last = RollLog[#RollLog]
-		if Last and Last.text == Text then
-			return -- unchanged set, no need to repeat it
+		if RollNumber <= 0 or RollNumber == LastCountedRoll then
+			return
 		end
-		RollLog[#RollLog + 1] = { n = RollNumber, text = Text }
+		LastCountedRoll = RollNumber
+		for _, Label in ipairs(TraitLabels(List)) do
+			TraitCounts[Label] = (TraitCounts[Label] or 0) + 1
+		end
 	end
 
 	local Current = UnitTraitList(Copy.Unit)
@@ -2870,7 +2864,6 @@ function Lobby.AutoRollTraits(UnitId)
 		State.TraitRoll[UnitId] = {
 			doneAt = os.time(), gotUnique = Hit.id == "unique",
 			traits = TraitLabels(Current), rolls = 0,
-			rollLog = { { n = 0, text = table.concat(TraitLabels(Current), ", ") } },
 		}
 		SaveState()
 		Log("%s already has %s - skipping trait rolls", Account.UnitName(UnitId), Hit.id)
@@ -2952,7 +2945,7 @@ function Lobby.AutoRollTraits(UnitId)
 		gotUnique = GotUnique,
 		traits = TraitLabels(UnitTraitList(Copy.Unit)),
 		rolls = Rolls,
-		rollLog = RollLog,
+		traitCounts = TraitCounts,
 	}
 	if Hit then
 		Record.doneAt = os.time() -- only stop future visits when it landed
