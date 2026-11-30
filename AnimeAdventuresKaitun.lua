@@ -2727,9 +2727,11 @@ local function SendWebhook(Payload)
 	LogT("Webhook", "send failed - check the URL and the executor's HTTP access")
 end
 
--- Compact tally: "1x Divine, 4x Superior T3, 2x Unique, 2x Celestial".
--- Double traits count once per label, so a roll landing Unique + Celestial
--- adds one to both. Sorted by count so the traits that came up most lead.
+-- Compact tally as a list, one trait RESULT per line, count in inline code:
+--   `4x` Superior T3
+--   `2x` Unique, Celestial
+-- A double-trait roll is counted as its own combination, not split per label.
+-- Sorted by count so the results that came up most lead.
 local function TraitRollSummary(Record)
 	local Counts = type(Record.traitCounts) == "table" and Record.traitCounts or {}
 	local List = {}
@@ -2742,11 +2744,11 @@ local function TraitRollSummary(Record)
 		end
 		return A.label < B.label
 	end)
-	local Parts = {}
+	local Lines = {}
 	for _, Entry in ipairs(List) do
-		Parts[#Parts + 1] = ("%dx %s"):format(Entry.count, Entry.label)
+		Lines[#Lines + 1] = ("`%dx` %s"):format(Entry.count, Entry.label)
 	end
-	local Text = table.concat(Parts, ", ")
+	local Text = table.concat(Lines, "\n")
 	return #Text > 0 and (Text:sub(1, 1000) .. (#Text > 1000 and "..." or "")) or "none"
 end
 
@@ -2844,18 +2846,18 @@ function Lobby.AutoRollTraits(UnitId)
 	end
 	local Uuid = Copy.Uuid
 
-	-- Tally of traits produced by the rolls. Double traits count once per
-	-- label, so a roll landing Unique + Celestial adds one to both. Counting
-	-- only on NEW roll numbers avoids double-counting the final re-read.
+	-- Tally of whole trait RESULTS, not individual labels: a double-trait roll
+	-- like Unique + Celestial counts once as "Unique, Celestial". Counting only
+	-- on NEW roll numbers avoids double-counting the final re-read.
 	local TraitCounts, LastCountedRoll = {}, -1
 	local function NoteTraits(RollNumber, List)
 		if RollNumber <= 0 or RollNumber == LastCountedRoll then
 			return
 		end
 		LastCountedRoll = RollNumber
-		for _, Label in ipairs(TraitLabels(List)) do
-			TraitCounts[Label] = (TraitCounts[Label] or 0) + 1
-		end
+		local Labels = TraitLabels(List)
+		local Key = #Labels > 0 and table.concat(Labels, ", ") or "none"
+		TraitCounts[Key] = (TraitCounts[Key] or 0) + 1
 	end
 
 	local Current = UnitTraitList(Copy.Unit)
