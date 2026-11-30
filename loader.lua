@@ -5,10 +5,9 @@
 -- lobby -> match -> lobby teleports even without autoexec.
 --
 -- If the fetch fails (e.g. HTTP 503 from raw.githubusercontent.com), retry a
--- few times and then rejoin the SAME AA server via TeleportService so the
--- queued loader gets another chance. A saved counter caps the rejoins.
+-- few times and then TeleportService:Teleport(game.PlaceId) so the queued
+-- loader gets another chance.
 
-local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
 
 local LOADER_URL = "https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/loader.lua"
@@ -19,9 +18,6 @@ if not game:IsLoaded() then
 		task.wait()
 	until game:IsLoaded()
 end
-
-local LocalPlayer = Players.LocalPlayer
-local Env = (type(getgenv) == "function" and getgenv()) or _G
 
 -- The hosted script reads AAKaitun_<Username>.json when getgenv().Kaitun is
 -- missing, so the loader no longer blocks waiting for the user config.
@@ -69,77 +65,21 @@ local function FetchScript()
 	return nil, Last
 end
 
--- rejoin counter: the file survives teleports even when getgenv is wiped
-local GuardKey = ("AAKaitunRejoin_%s"):format(tostring(game.JobId))
-local GuardFile = "AAKaitunRejoinCount.txt"
-
-local function ReadCount()
-	if type(isfile) == "function" and type(readfile) == "function"
-		and pcall(function() return isfile(GuardFile) end) then
-		local Ok, Value = pcall(function()
-			return tonumber(readfile(GuardFile))
-		end)
-		if Ok and Value then
-			return Value
-		end
-	end
-	return tonumber(Env[GuardKey]) or 0
-end
-
-local function WriteCount(Count)
-	Env[GuardKey] = Count
-	if type(writefile) == "function" then
-		pcall(function()
-			writefile(GuardFile, tostring(Count))
-		end)
-	end
-end
-
-local function ClearCount()
-	Env[GuardKey] = 0
-	if type(delfile) == "function" then
-		pcall(function()
-			delfile(GuardFile)
-		end)
-	end
-end
-
 local function RejoinServer()
-	local PlaceId, JobId = game.PlaceId, game.JobId
-	local Ok = false
-	if JobId and JobId ~= "" then
-		Ok = pcall(function()
-			TeleportService:TeleportToPlaceInstance(PlaceId, JobId, LocalPlayer)
-		end)
-	end
-	if not Ok then
-		-- empty JobId or a rejected instance teleport: falling back to the
-		-- public AA lobby still gets the queued loader running again
-		Ok = pcall(function()
-			TeleportService:Teleport(PlaceId, LocalPlayer)
-		end)
-	end
-	return Ok
+	return pcall(function()
+		TeleportService:Teleport(game.PlaceId)
+	end)
 end
 
 local Fn, Err = FetchScript()
 if type(Fn) == "function" then
-	ClearCount()
 	task.spawn(Fn)
 	return
 end
 
 warn("[AA Kaitun] loader failed to fetch script:", tostring(Err))
-
-local Tries = ReadCount()
-if Tries >= 3 then
-	warn("[AA Kaitun] fetch still failing after 3 rejoins - stopping")
-	return
-end
-WriteCount(Tries + 1)
 if RejoinServer() then
-	warn(("[AA Kaitun] rejoining server %s (%d/3) to retry the loader"):format(
-		tostring(game.JobId), Tries + 1))
+	warn("[AA Kaitun] teleporting to " .. tostring(game.PlaceId) .. " to retry the loader")
 else
-	warn("[AA Kaitun] TeleportService rejoin failed")
+	warn("[AA Kaitun] TeleportService teleport failed")
 end
