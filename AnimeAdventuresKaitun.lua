@@ -306,20 +306,64 @@ local function ReadConfigFile()
 	return nil
 end
 
+-- Some executors return a fresh getgenv() table or replace the old one, so
+-- resolve it live every time instead of trusting the table captured at boot.
+local function LiveGenv()
+	if type(getgenv) == "function" then
+		local Ok, G = pcall(getgenv)
+		if Ok and type(G) == "table" then
+			return G
+		end
+	end
+	return Env
+end
+
+local function ConfigFileJson()
+	if type(isfile) ~= "function" or type(readfile) ~= "function" then
+		return nil
+	end
+	local OkExists, Exists = pcall(function()
+		return isfile(ConfigFile)
+	end)
+	if not OkExists or not Exists then
+		return nil
+	end
+	local Ok, Data = pcall(function()
+		return readfile(ConfigFile)
+	end)
+	return Ok and type(Data) == "string" and Data or nil
+end
+
 local function WriteConfigFile()
-	if type(Env.Kaitun) ~= "table" or type(writefile) ~= "function" then
+	if type(writefile) ~= "function" then
+		return
+	end
+	local G = LiveGenv()
+	if type(G.Kaitun) ~= "table" then
 		return
 	end
 	local Ok, Json = pcall(function()
-		return HttpService:JSONEncode(Env.Kaitun)
+		return HttpService:JSONEncode(G.Kaitun)
 	end)
-	if not Ok or Json == LastConfigJson then
+	if not Ok then
+		LogT("Config", "encode failed: %s", tostring(Json))
 		return
 	end
-	LastConfigJson = Json
-	pcall(function()
+	-- Compare against what is actually on disk. The old code updated its cache
+	-- even when writefile failed, which silently blocked every later sync.
+	if Json == ConfigFileJson() then
+		LastConfigJson = Json
+		return
+	end
+	local Written = pcall(function()
 		writefile(ConfigFile, Json)
 	end)
+	if Written then
+		LastConfigJson = Json
+		LogT("Config", "saved %s", ConfigFile)
+	else
+		LogT("Config", "could not write %s - check executor file access", ConfigFile)
+	end
 end
 
 -- live getgenv config wins; the file is the fallback after a teleport
@@ -336,11 +380,23 @@ end
 
 -- keep the JSON in sync whenever the user changes getgenv().Kaitun
 local function SyncConfigFile()
-	if type(Env.Kaitun) == "table" then
+	if type(LiveGenv().Kaitun) == "table" then
 		WriteConfigFile()
 	end
 end
 SyncConfigFile()
+
+-- poll independently of the lobby/match settings loops so a live edit lands
+-- within a few seconds no matter what the bot is doing
+task.spawn(function()
+	while true do
+		if LiveGenv().AAKaitunStop then
+			return
+		end
+		pcall(SyncConfigFile)
+		task.wait(3)
+	end
+end)
 
 if type(User) == "table" then
 	local function Num(Value)
