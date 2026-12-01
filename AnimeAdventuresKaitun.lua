@@ -4704,6 +4704,31 @@ function Match.Models()
 	return Out
 end
 
+-- Occupancy is NOT the same as planning. Every placed unit blocks the nodes
+-- under its _hitbox - other players' units included, plus copies that have
+-- not replicated into our collection yet. Match.Models() above stays strict
+-- so we still never count, cap or upgrade somebody else's unit.
+function Match.OccupancyModels()
+	local Out, Seen = {}, {}
+	local function Add(Model)
+		if Model and Model:IsA("Model") and Model.Parent and not Seen[Model]
+			and Model:FindFirstChild("_hitbox", true) then
+			Seen[Model] = true
+			Out[#Out + 1] = Model
+		end
+	end
+	for _, Model in ipairs(CollectionService:GetTagged("player_units")) do
+		Add(Model)
+	end
+	local Folder = workspace:FindFirstChild("_UNITS")
+	if Folder then
+		for _, Model in ipairs(Folder:GetChildren()) do
+			Add(Model)
+		end
+	end
+	return Out
+end
+
 -- The replicated money stat lags the server. Reserve every spend we fire and
 -- subtract it from affordability until the balance actually drops, so two
 -- actions in a row can never be sent against the same money.
@@ -5286,7 +5311,7 @@ function Match.CirclesNow()
 			}
 		end
 	end
-	for _, Model in ipairs(Match.Models()) do
+	for _, Model in ipairs(Match.OccupancyModels()) do
 		Add(Model)
 	end
 	return Out
