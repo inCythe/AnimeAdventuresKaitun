@@ -2727,12 +2727,11 @@ local function SendWebhook(Payload)
 	LogT("Webhook", "send failed - check the URL and the executor's HTTP access")
 end
 
--- Compact tally as a list, one trait RESULT per line, count in inline code:
---   `4x` Superior T3
---   `2x` Unique, Celestial
--- A double-trait roll is counted as its own combination, not split per label.
--- Sorted by count so the results that came up most lead.
-local function TraitRollSummary(Record)
+-- All rolled results as lines, one trait RESULT per line with the count in
+-- inline code: `4x` Superior T3 / `2x` Unique, Celestial. A double-trait roll
+-- is its own combination. The webhook splits these across fields so none are
+-- truncated. Sorted by count so the results that came up most lead.
+local function TraitRollLines(Record)
 	local Counts = type(Record.traitCounts) == "table" and Record.traitCounts or {}
 	local List = {}
 	for Label, Count in pairs(Counts) do
@@ -2748,8 +2747,7 @@ local function TraitRollSummary(Record)
 	for _, Entry in ipairs(List) do
 		Lines[#Lines + 1] = ("`%dx` %s"):format(Entry.count, Entry.label)
 	end
-	local Text = table.concat(Lines, "\n")
-	return #Text > 0 and (Text:sub(1, 1000) .. (#Text > 1000 and "..." or "")) or "none"
+	return Lines
 end
 
 -- Build the embed and post one trait-session result. Ping is only added on a
@@ -2776,22 +2774,62 @@ local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 		("✨ %s"):format(WebhookNumber(Items.star_remnant_limited)),
 	}
 
+	-- Every rolled result goes into the embed; a field caps at 1024 chars, so
+	-- split the lines into as many "Rolled" fields as needed instead of losing
+	-- the tail of the list.
+	local Lines = TraitRollLines(Record)
+	local Fields = {
+		{ name = "User", value = Player.Name, inline = false },
+		{ name = "Level", value = ("Lv %d · %s XP"):format(
+			Account.Level(), WebhookNumber(Prof.player_xp)), inline = false },
+		{ name = "Player Stats", value = table.concat(Stats, "\n"), inline = true },
+		{ name = "Trait Result", value = table.concat({
+			("Unit: %s"):format(Account.UnitName(UnitId)),
+			("Rolls: %d"):format(Rolls),
+		}, "\n"), inline = true },
+	}
+	local Chunk, Used, Total, Dropped = {}, 0, 0, 0
+	local function FlushChunk()
+		if #Chunk == 0 then
+			return
+		end
+		Fields[#Fields + 1] = {
+			name = #Fields == 4 and "Rolled" or ("Rolled %d"):format(#Fields - 3),
+			value = table.concat(Chunk, "\n"),
+			inline = false,
+		}
+		Total += Used
+		Chunk, Used = {}, 0
+	end
+	for _, Line in ipairs(Lines) do
+		-- Discord allows 6000 chars across all embeds; stay under that
+		if Total + Used + #Line + 1 > 5500 then
+			Dropped += 1
+			continue
+		end
+		if Used + #Line + 1 > 1000 and #Fields < 24 then
+			FlushChunk()
+		end
+		Chunk[#Chunk + 1] = Line
+		Used += #Line + 1
+	end
+	FlushChunk()
+	if #Lines == 0 then
+		Fields[#Fields + 1] = { name = "Rolled", value = "none", inline = false }
+	elseif Dropped > 0 then
+		Fields[#Fields + 1] = {
+			name = "Rolled (truncated)",
+			value = ("+%d more result(s) (Discord limit)"):format(Dropped),
+			inline = false,
+		}
+	end
+
 	local Embed = {
 		title = GotUnique and "**GOT UNIQUE**" or "NO UNIQUE",
 		author = { name = "Anime Adventures" },
 		color = GotUnique and 0x2ECC71 or 0xE74C3C,
 		thumbnail = { url = RobloxIcon(WebhookIcons.Compass) },
-		fields = {
-			{ name = "User", value = Player.Name, inline = false },
-			{ name = "Level", value = ("Lv %d · %s XP"):format(
-				Account.Level(), WebhookNumber(Prof.player_xp)), inline = false },
-			{ name = "Player Stats", value = table.concat(Stats, "\n"), inline = true },
-			{ name = "Trait Result", value = table.concat({
-				("Unit: %s"):format(Account.UnitName(UnitId)),
-				("Rolls: %d"):format(Rolls),
-			}, "\n"), inline = true },
-			{ name = "Rolled", value = TraitRollSummary(Record), inline = false },
-		},
+		fields = Fields,
 		footer = { text = "AA Kaitun · " .. os.date("%Y-%m-%d %H:%M:%S") },
 	}
 	if GotUnique then
@@ -2847,9 +2885,16 @@ function Lobby.AutoRollTraits(UnitId)
 	local Uuid = Copy.Uuid
 
 	-- Tally of whole trait RESULTS, not individual labels: a double-trait roll
-	-- like Unique + Celestial counts once as "Unique, Celestial". Counting only
-	-- on NEW roll numbers avoids double-counting the final re-read.
+	-- like Unique + Celestial counts once as "Unique, Celestial". Carry the
+	-- previous session's counts forward so the webhook shows EVERY roll made
+	-- on this unit, not just the rolls since the last lobby visit. Counting
+	-- only on NEW roll numbers avoids double-counting the final re-read.
 	local TraitCounts, LastCountedRoll = {}, -1
+	if Saved and type(Saved.traitCounts) == "table" then
+		for Key, Count in pairs(Saved.traitCounts) do
+			TraitCounts[Key] = Count
+		end
+	end
 	local function NoteTraits(RollNumber, List)
 		if RollNumber <= 0 or RollNumber == LastCountedRoll then
 			return
@@ -2952,19 +2997,11 @@ function Lobby.AutoRollTraits(UnitId)
 	if Hit then
 		Record.doneAt = os.time() -- only stop future visits when it landed
 	end
-	-- Notify for each DISTINCT final result. The old "notified once ever"
-	-- flag silently swallowed the GOT UNIQUE webhook whenever an earlier
-	-- session had already reported NO UNIQUE on the same unit.
-	local Prev = State.TraitRoll[UnitId]
-	local Signature = ("%s|%d|%s"):format(tostring(GotUnique), Rolls,
-		table.concat(Record.traits, ","))
-	if (Hit or Rolls > 0) and Signature ~= (Prev and Prev.signature) then
-		Record.signature = Signature
-		Record.notified = true
+	-- Send a webhook for EVERY session that actually rolled. The old signature
+	-- check could suppress a session whose result matched an earlier one,
+	-- which is exactly when its newly accumulated traits went unreported.
+	if Hit or Rolls > 0 then
 		SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
-	elseif Prev then
-		Record.signature = Prev.signature
-		Record.notified = Prev.notified
 	end
 	State.TraitRoll[UnitId] = Record
 	SaveState()
