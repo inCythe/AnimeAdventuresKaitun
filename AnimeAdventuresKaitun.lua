@@ -78,8 +78,27 @@ local Env = (getgenv and getgenv()) or _G
 -- so two copies can start in the same place and race on spawn/upgrade remotes.
 -- PlayerGui is fresh after a teleport, so a marker here is a safe one-per-server
 -- guard that does not survive into the next match.
+local ConfigFileName = "AAKaitun_" .. tostring(Player.Name) .. ".json"
+
 if PlayerGui:FindFirstChild("AAKaitunRunning") then
-	print("[AA Kaitun] duplicate instance - exiting")
+	-- A second copy is usually launched with a fresh getgenv().Kaitun. Hand
+	-- that config to the already-running copy through the shared JSON file,
+	-- plus a marker stamp so it is adopted instead of overwritten, before
+	-- exiting. Otherwise the running copy never sees the new settings.
+	pcall(function()
+		local G = type(getgenv) == "function" and getgenv() or nil
+		if type(G) == "table" and type(G.Kaitun) == "table"
+			and type(writefile) == "function" then
+			local Ok, Json = pcall(function()
+				return HttpService:JSONEncode(G.Kaitun)
+			end)
+			if Ok then
+				writefile(ConfigFileName, Json)
+				PlayerGui.AAAKaitunRunning:SetAttribute("ConfigStamp", tick())
+				print("[AA Kaitun] duplicate instance - config handed to running copy, exiting")
+			end
+		end
+	end)
 	return
 end
 do
@@ -87,6 +106,7 @@ do
 	Marker.Name = "AAKaitunRunning"
 	Marker.ResetOnSpawn = false
 	Marker.Enabled = false
+	Marker:SetAttribute("ConfigStamp", 0)
 	Marker.Parent = PlayerGui
 end
 
@@ -286,7 +306,7 @@ end
 -- The ONLY thing ever written to disk is the user's getgenv config. It is
 -- stored as AAKaitun_<Username>.json so it survives teleports and executor
 -- getgenv wipes. A live getgenv change is written straight back to that file.
-local ConfigFile = "AAKaitun_" .. tostring(Player.Name) .. ".json"
+local ConfigFile = ConfigFileName
 local LastConfigJson = nil
 
 local function ReadConfigFile()
@@ -378,27 +398,9 @@ if type(User) ~= "table" then
 	return
 end
 
--- keep the JSON in sync whenever the user changes getgenv().Kaitun
-local function SyncConfigFile()
-	if type(LiveGenv().Kaitun) == "table" then
-		WriteConfigFile()
-	end
-end
-SyncConfigFile()
-
--- poll independently of the lobby/match settings loops so a live edit lands
--- within a few seconds no matter what the bot is doing
-task.spawn(function()
-	while true do
-		if LiveGenv().AAKaitunStop then
-			return
-		end
-		pcall(SyncConfigFile)
-		task.wait(3)
-	end
-end)
-
-if type(User) == "table" then
+-- Apply a user config table to the live runtime settings. Called at boot and
+-- again when a second instance hands us a fresh config through the JSON file.
+local function ApplyUserConfig(User)
 	local function Num(Value)
 		return tonumber(Value)
 	end
@@ -433,6 +435,48 @@ if type(User) == "table" then
 	if User.Webhook ~= nil then Config.Webhook = tostring(User.Webhook) end
 	if User.WebhookPing ~= nil then Config.WebhookPing = tostring(User.WebhookPing) end
 end
+
+if type(User) == "table" then
+	ApplyUserConfig(User)
+end
+
+-- keep the JSON in sync whenever the user changes getgenv().Kaitun
+local RunningMarker = PlayerGui:FindFirstChild("AAKaitunRunning")
+local LastConfigStamp = RunningMarker and tonumber(RunningMarker:GetAttribute("ConfigStamp")) or 0
+
+local function SyncConfigFile()
+	local G = LiveGenv()
+	if type(G.Kaitun) ~= "table" then
+		return
+	end
+	local Marker = PlayerGui:FindFirstChild("AAKaitunRunning")
+	local Stamp = Marker and tonumber(Marker:GetAttribute("ConfigStamp")) or 0
+	if Stamp ~= LastConfigStamp then
+		LastConfigStamp = Stamp
+		local Loaded = ReadConfigFile()
+		if type(Loaded) == "table" then
+			G.Kaitun = Loaded
+			Env.Kaitun = Loaded
+			ApplyUserConfig(Loaded)
+			LogT("Config", "adopted config from the second instance")
+		end
+		return -- never overwrite the file we just adopted
+	end
+	WriteConfigFile()
+end
+SyncConfigFile()
+
+-- poll independently of the lobby/match settings loops so a live edit lands
+-- within a few seconds no matter what the bot is doing
+task.spawn(function()
+	while true do
+		if LiveGenv().AAKaitunStop then
+			return
+		end
+		pcall(SyncConfigFile)
+		task.wait(3)
+	end
+end)
 
 -- survive lobby <-> match teleports ------------------------------------------
 -- The queued stub ALWAYS reloads the hosted script over HTTP - there is no
