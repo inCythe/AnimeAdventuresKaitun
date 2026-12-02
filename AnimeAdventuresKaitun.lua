@@ -263,8 +263,6 @@ local Config = {
 	MatchmakingCooldown = 20,   -- wait after a timed-out queue before requeueing
 	QueueTimeout = 300,         -- leave the queue after 5 minutes still unjoined
 	MatchIdleTimeout = 300,     -- leave a match that never starts within 5 minutes
-	Webhook = nil,              -- Discord webhook URL for trait roll results
-	WebhookPing = nil,          -- Discord user id to <@ping> in the message
 
 	-- auto trait reroll (compass unit; Unique is always kept) ----------------
 	AutoTrait = true,
@@ -443,8 +441,6 @@ local function ApplyUserConfig(User)
 	if type(User.TraitKeep) == "table" then Config.TraitKeep = User.TraitKeep end
 	if type(User.TraitSources) == "table" then Config.TraitSources = User.TraitSources end
 	if Num(User.TraitMinResources) then Config.TraitMinResources = math.floor(Num(User.TraitMinResources)) end
-	if User.Webhook ~= nil then Config.Webhook = tostring(User.Webhook) end
-	if User.WebhookPing ~= nil then Config.WebhookPing = tostring(User.WebhookPing) end
 end
 
 if type(User) == "table" then
@@ -2773,182 +2769,6 @@ local function TraitRerollCost(Source, UnitId)
 	return 1
 end
 
--- Discord webhook: a rich embed styled like the in-game stats panel. Roblox
--- asset ids are turned into thumbnail URLs; stat rows use matching emoji.
-local WebhookIcons = {
-	Compass = 137369120766463,
-	Gems = 71405874061254,
-	Rerolls = 99186363801156,
-	Remnants = 137988080790367,
-	Unique = 106165041836099,
-}
-
-local function RobloxIcon(AssetId)
-	return ("https://www.roblox.com/asset-thumbnail/image?assetId=%d&width=100&height=100&format=png")
-		:format(AssetId)
-end
-
-local function WebhookNumber(Value)
-	local Text = tostring(math.floor(tonumber(Value) or 0))
-	return (Text:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
-end
-
-local function SendWebhook(Payload)
-	local Url = Config.Webhook
-	if type(Env.Webhook) == "string" and Env.Webhook ~= "" then
-		Url = Env.Webhook
-	end
-	if type(Url) ~= "string" or Url == "" then
-		return
-	end
-	local OkBody, Body = pcall(function()
-		return HttpService:JSONEncode(Payload)
-	end)
-	if not OkBody then
-		LogT("Webhook", "encode failed: %s", tostring(Body))
-		return
-	end
-	if pcall(function()
-		HttpService:PostAsync(Url, Body, Enum.HttpContentType.ApplicationJson, false)
-	end) then
-		LogT("Webhook", "trait result sent")
-		return
-	end
-	-- some executors block HttpService; fall back to their HTTP function
-	local Helpers = {
-		{ "request", type(request) == "function" and request or nil },
-		{ "syn.request", type(syn) == "table" and type(syn.request) == "function" and syn.request or nil },
-		{ "http_request", type(http_request) == "function" and http_request or nil },
-	}
-	for _, Entry in ipairs(Helpers) do
-		if Entry[2] then
-			local OkReq, Resp = pcall(Entry[2], {
-				Url = Url,
-				Method = "POST",
-				Headers = { ["Content-Type"] = "application/json" },
-				Body = Body,
-			})
-			local Status = type(Resp) == "table" and tonumber(Resp.StatusCode) or nil
-			if OkReq and (not Status or (Status >= 200 and Status < 300)) then
-				LogT("Webhook", "trait result sent via %s", Entry[1])
-				return
-			end
-		end
-	end
-	LogT("Webhook", "send failed - check the URL and the executor's HTTP access")
-end
-
--- All rolled results as lines, one trait RESULT per line with the count in
--- inline code: `4x` Superior T3 / `2x` Unique, Celestial. A double-trait roll
--- is its own combination. The webhook splits these across fields so none are
--- truncated. Sorted by count so the results that came up most lead.
-local function TraitRollLines(Record)
-	local Counts = type(Record.traitCounts) == "table" and Record.traitCounts or {}
-	local List = {}
-	for Label, Count in pairs(Counts) do
-		List[#List + 1] = { label = Label, count = Count }
-	end
-	table.sort(List, function(A, B)
-		if A.count ~= B.count then
-			return A.count > B.count
-		end
-		return A.label < B.label
-	end)
-	local Lines = {}
-	for _, Entry in ipairs(List) do
-		Lines[#Lines + 1] = ("`%dx` %s"):format(Entry.count, Entry.label)
-	end
-	return Lines
-end
-
--- Build the embed and post one trait-session result. Ping is only added on a
--- Unique result.
-local function SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
-	local Ping = Config.WebhookPing
-	if Env.WebhookPing ~= nil then
-		Ping = Env.WebhookPing
-	end
-	local Mention = ""
-	if GotUnique and type(Ping) == "string" and Ping ~= "" then
-		Mention = ("<@%s> "):format(Ping)
-	end
-
-	local Prof = Account.Profile()
-	local Items = (type(Prof.inventory) == "table"
-		and type(Prof.inventory.normal_items) == "table"
-		and Prof.inventory.normal_items) or {}
-	local Stats = {
-		("💎 %s"):format(WebhookNumber(Prof.gem_amount)),
-		("🪙 %s"):format(WebhookNumber(Prof.gold_amount)),
-		("🔮 %s"):format(WebhookNumber(Prof.trait_reroll_tokens)),
-		("⭐ %s"):format(WebhookNumber(Items.star_remnant)),
-		("✨ %s"):format(WebhookNumber(Items.star_remnant_limited)),
-	}
-
-	-- Every rolled result goes into the embed; a field caps at 1024 chars, so
-	-- split the lines into as many "Rolled" fields as needed instead of losing
-	-- the tail of the list.
-	local Lines = TraitRollLines(Record)
-	local Fields = {
-		{ name = "User", value = Player.Name, inline = false },
-		{ name = "Level", value = ("Lv %d · %s XP"):format(
-			Account.Level(), WebhookNumber(Prof.player_xp)), inline = false },
-		{ name = "Player Stats", value = table.concat(Stats, "\n"), inline = true },
-		{ name = "Trait Result", value = table.concat({
-			("Unit: %s"):format(Account.UnitName(UnitId)),
-			("Rolls: %d"):format(Rolls),
-		}, "\n"), inline = true },
-	}
-	local Chunk, Used, Total, Dropped = {}, 0, 0, 0
-	local function FlushChunk()
-		if #Chunk == 0 then
-			return
-		end
-		Fields[#Fields + 1] = {
-			name = #Fields == 4 and "Rolled" or ("Rolled %d"):format(#Fields - 3),
-			value = table.concat(Chunk, "\n"),
-			inline = false,
-		}
-		Total += Used
-		Chunk, Used = {}, 0
-	end
-	for _, Line in ipairs(Lines) do
-		-- Discord allows 6000 chars across all embeds; stay under that
-		if Total + Used + #Line + 1 > 5500 then
-			Dropped += 1
-			continue
-		end
-		if Used + #Line + 1 > 1000 and #Fields < 24 then
-			FlushChunk()
-		end
-		Chunk[#Chunk + 1] = Line
-		Used += #Line + 1
-	end
-	FlushChunk()
-	if #Lines == 0 then
-		Fields[#Fields + 1] = { name = "Rolled", value = "none", inline = false }
-	elseif Dropped > 0 then
-		Fields[#Fields + 1] = {
-			name = "Rolled (truncated)",
-			value = ("+%d more result(s) (Discord limit)"):format(Dropped),
-			inline = false,
-		}
-	end
-
-	local Embed = {
-		title = GotUnique and "**GOT UNIQUE**" or "NO UNIQUE",
-		author = { name = "Anime Adventures" },
-		color = GotUnique and 0x2ECC71 or 0xE74C3C,
-		thumbnail = { url = RobloxIcon(WebhookIcons.Compass) },
-		fields = Fields,
-		footer = { text = "AA Kaitun · " .. os.date("%Y-%m-%d %H:%M:%S") },
-	}
-	if GotUnique then
-		Embed.image = { url = RobloxIcon(WebhookIcons.Unique) }
-	end
-	SendWebhook({ content = Mention ~= "" and Mention or nil, embeds = { Embed } })
-end
-
 local function NextTraitSource(Res, Exhausted, UnitId)
 	for _, Raw in ipairs(Config.TraitSources or {}) do
 		local Source = NormalizeTraitSource(Raw)
@@ -2983,7 +2803,7 @@ function Lobby.AutoRollTraits(UnitId)
 
 	-- HasUnit() also matches _hatched_unit_stats, so right after hunting the
 	-- unit can be "owned" before collection.owned_units replicates. Without
-	-- this wait TraitCopy returns nil and the roll (and its webhook) is skipped.
+	-- this wait TraitCopy returns nil and the roll is skipped.
 	local Copy = TraitCopy(UnitId)
 	if not Copy then
 		Account.WaitCollection(12)
@@ -2994,27 +2814,6 @@ function Lobby.AutoRollTraits(UnitId)
 		return
 	end
 	local Uuid = Copy.Uuid
-
-	-- Tally of whole trait RESULTS, not individual labels: a double-trait roll
-	-- like Unique + Celestial counts once as "Unique, Celestial". Carry the
-	-- previous session's counts forward so the webhook shows EVERY roll made
-	-- on this unit, not just the rolls since the last lobby visit. Counting
-	-- only on NEW roll numbers avoids double-counting the final re-read.
-	local TraitCounts, LastCountedRoll = {}, -1
-	if Saved and type(Saved.traitCounts) == "table" then
-		for Key, Count in pairs(Saved.traitCounts) do
-			TraitCounts[Key] = Count
-		end
-	end
-	local function NoteTraits(RollNumber, List)
-		if RollNumber <= 0 or RollNumber == LastCountedRoll then
-			return
-		end
-		LastCountedRoll = RollNumber
-		local Labels = TraitLabels(List)
-		local Key = #Labels > 0 and table.concat(Labels, ", ") or "none"
-		TraitCounts[Key] = (TraitCounts[Key] or 0) + 1
-	end
 
 	local Current = UnitTraitList(Copy.Unit)
 	local Hit = KeptTrait(Current)
@@ -3085,7 +2884,6 @@ function Lobby.AutoRollTraits(UnitId)
 		Rolls += 1
 		Copy = TraitCopy(UnitId) or Copy
 		Current = UnitTraitList(Copy.Unit)
-		NoteTraits(Rolls, Current)
 		Hit = KeptTrait(Current)
 		if Hit then
 			GotUnique = Hit.id == "unique"
@@ -3097,22 +2895,14 @@ function Lobby.AutoRollTraits(UnitId)
 	Copy = TraitCopy(UnitId) or Copy
 	Current = UnitTraitList(Copy.Unit)
 	Hit = KeptTrait(Current)
-	NoteTraits(Rolls, Current)
 	GotUnique = Hit and Hit.id == "unique" or false
 	local Record = {
 		gotUnique = GotUnique,
 		traits = TraitLabels(UnitTraitList(Copy.Unit)),
 		rolls = Rolls,
-		traitCounts = TraitCounts,
 	}
 	if Hit then
 		Record.doneAt = os.time() -- only stop future visits when it landed
-	end
-	-- Send a webhook for EVERY session that actually rolled. The old signature
-	-- check could suppress a session whose result matched an earlier one,
-	-- which is exactly when its newly accumulated traits went unreported.
-	if Hit or Rolls > 0 then
-		SendTraitWebhook(UnitId, GotUnique, Rolls, Record)
 	end
 	State.TraitRoll[UnitId] = Record
 	SaveState()
@@ -3538,7 +3328,7 @@ function Lobby.Hunt()
 		if Account.HasUnit(Target) then
 			LogT("Hunt", "got %s after %d roll(s)", Account.UnitName(Target), Rolls)
 			-- HasUnit can match the hatch ledger before the collection copies
-			-- over; wait for replication first so the roll (and webhook) runs.
+			-- over; wait for replication first so the roll actually runs.
 			SellAfterSummon(LastHatch, LastCount)
 			Lobby.AutoRollTraits(Target) -- roll for Unique as soon as it drops
 			return true
