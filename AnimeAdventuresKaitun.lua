@@ -354,16 +354,21 @@ local function ConfigFileJson()
 	return Ok and type(Data) == "string" and Data or nil
 end
 
-local function WriteConfigFile()
+local function WriteConfigFile(Force)
 	if type(writefile) ~= "function" then
 		return
 	end
 	local G = LiveGenv()
-	if type(G.Kaitun) ~= "table" then
+	-- Prefer the LIVE getgenv table. If this executor hands out a fresh/empty
+	-- one, fall back to the table captured at boot - that is the config the
+	-- user just set in autoexec, and it must overwrite a stale JSON file.
+	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
+		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
+	if type(Cfg) ~= "table" then
 		return
 	end
 	local Ok, Json = pcall(function()
-		return HttpService:JSONEncode(G.Kaitun)
+		return HttpService:JSONEncode(Cfg)
 	end)
 	if not Ok then
 		LogT("Config", "encode failed: %s", tostring(Json))
@@ -371,7 +376,7 @@ local function WriteConfigFile()
 	end
 	-- Compare against what is actually on disk. The old code updated its cache
 	-- even when writefile failed, which silently blocked every later sync.
-	if Json == ConfigFileJson() then
+	if not Force and Json == ConfigFileJson() then
 		LastConfigJson = Json
 		return
 	end
@@ -386,11 +391,17 @@ local function WriteConfigFile()
 	end
 end
 
--- live getgenv config wins; the file is the fallback after a teleport
+-- live getgenv config wins; the file is the fallback after a teleport. When
+-- getgenv has a config it is FORCED to disk, so a stale file from an older
+-- run can never keep overriding the config the user just set in autoexec.
 local User = type(Env.Kaitun) == "table" and Env.Kaitun or ReadConfigFile()
 if type(Env.Kaitun) == "table" then
-	WriteConfigFile()
+	LogT("Config", "using getgenv().Kaitun (CompassUnit=%s); overwriting %s",
+		tostring(Env.Kaitun.CompassUnit), ConfigFile)
+	WriteConfigFile(true)
 elseif type(User) == "table" then
+	LogT("Config", "no getgenv config - loaded %s (CompassUnit=%s)",
+		ConfigFile, tostring(User.CompassUnit))
 	Env.Kaitun = User -- make the loaded file the live config too
 end
 if type(User) ~= "table" then
