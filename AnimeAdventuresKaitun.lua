@@ -336,6 +336,17 @@ local function LiveGenv()
 	return Env
 end
 
+-- The one piece of bot state kept in the config JSON: UniqueGot[unitId] = true.
+-- Flown through getgenv so it survives teleports that wipe the environment.
+local function UniqueGotFlag(UnitId)
+	local Cfg = LiveGenv().Kaitun
+	local Flag = type(Cfg) == "table" and Cfg.UniqueGot or nil
+	if type(Flag) == "table" then
+		return Flag[UnitId] == true
+	end
+	return Flag == true
+end
+
 local function ConfigFileJson()
 	if type(isfile) ~= "function" or type(readfile) ~= "function" then
 		return nil
@@ -1463,6 +1474,12 @@ function UI.Overlay()
 			if not HasUnique then
 				local Record = State.TraitRoll and State.TraitRoll[UnitId]
 				HasUnique = Record ~= nil and Record.gotUnique == true
+			end
+			-- This is the one piece of state kept in the config JSON, so the
+			-- card still says Yes after a teleport wipes getgenv / the profile
+			-- has not replicated the unit's traits yet.
+			if not HasUnique then
+				HasUnique = UniqueGotFlag(UnitId)
 			end
 		end
 		if HasUnique then
@@ -2790,6 +2807,25 @@ local function SpendTraitReroll(Source, Uuid)
 	return Util.Call(10, InvokeServer, "request_token_trait_reroll", Uuid)
 end
 
+-- Of all the bot's state, ONLY the fact that the compass unit got Unique is
+-- persisted, and it lives in the user config JSON (UniqueGot[unitId] = true).
+-- That is what lets the stats card say "Yes" after a teleport or reload.
+local function MarkUniqueGot(UnitId)
+	local G = LiveGenv()
+	if type(G.Kaitun) ~= "table" then
+		G.Kaitun = {}
+	end
+	local Flag = G.Kaitun.UniqueGot
+	if type(Flag) ~= "table" then
+		Flag = {}
+		G.Kaitun.UniqueGot = Flag
+	end
+	Flag[UnitId] = true
+	Env.Kaitun = G.Kaitun -- keep the boot-captured reference in sync too
+	pcall(WriteConfigFile, true)
+	LogT("Trait", "Unique saved to config for %s", Account.UnitName(UnitId))
+end
+
 function Lobby.AutoRollTraits(UnitId)
 	if not AutoTraitEnabled() or not UnitId then
 		return
@@ -2799,6 +2835,13 @@ function Lobby.AutoRollTraits(UnitId)
 	local Saved = State.TraitRoll[UnitId]
 	if Saved and Saved.doneAt then
 		return -- once per unit, even across teleports
+	end
+	if UniqueGotFlag(UnitId) then
+		-- the persisted flag outlives the in-memory state - nothing left to do
+		State.TraitRoll[UnitId] = {
+			doneAt = os.time(), gotUnique = true, traits = {}, rolls = 0,
+		}
+		return
 	end
 
 	-- HasUnit() also matches _hatched_unit_stats, so right after hunting the
@@ -2823,6 +2866,9 @@ function Lobby.AutoRollTraits(UnitId)
 			traits = TraitLabels(Current), rolls = 0,
 		}
 		SaveState()
+		if Hit.id == "unique" then
+			MarkUniqueGot(UnitId)
+		end
 		Log("%s already has %s - skipping trait rolls", Account.UnitName(UnitId), Hit.id)
 		return
 	end
@@ -2906,6 +2952,9 @@ function Lobby.AutoRollTraits(UnitId)
 	end
 	State.TraitRoll[UnitId] = Record
 	SaveState()
+	if GotUnique then
+		MarkUniqueGot(UnitId)
+	end
 	Log("traits for %s: %s (%d roll(s), unique=%s%s)", Account.UnitName(UnitId),
 		table.concat(Record.traits, ", "), Rolls, tostring(GotUnique),
 		Hit and "" or " - will retry next lobby visit")
@@ -3226,6 +3275,10 @@ function Lobby.NeedTraitRoll()
 	end
 	local Record = State.TraitRoll and State.TraitRoll[UnitId]
 	if Record and Record.doneAt then
+		return false
+	end
+	-- saved in the config JSON: do not burn more resources after a teleport
+	if UniqueGotFlag(UnitId) then
 		return false
 	end
 	local Exhausted = {}
