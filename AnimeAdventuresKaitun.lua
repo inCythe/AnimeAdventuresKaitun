@@ -1445,7 +1445,7 @@ function UI.Overlay()
 		if UnitId then
 			local Coll = Account.Collection()
 			for _, Unit in pairs(type(Coll.owned_units) == "table" and Coll.owned_units or {}) do
-				if type(Unit) == "table" and NormTrait(Unit.unit_id) == NormTrait(UnitId)
+				if type(Unit) == "table" and NormalizeUnit(Unit.unit_id) == NormalizeUnit(UnitId)
 					and type(Unit.traits) == "table" then
 					for _, Trait in pairs(Unit.traits) do
 						local Id = type(Trait) == "table"
