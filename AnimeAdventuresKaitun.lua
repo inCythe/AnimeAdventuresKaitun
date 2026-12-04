@@ -391,6 +391,42 @@ local function WriteConfigFile(Force)
 	end
 end
 
+-- Codes that actually granted a reward. This lives in the config JSON so it
+-- survives re-executes, teleports and getgenv wipes.
+local CodeRewarded = {}
+
+local function MarkCodeRewarded(Code)
+	CodeRewarded[Code] = true
+	local G = LiveGenv()
+	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
+		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
+	if type(Cfg) ~= "table" then
+		return
+	end
+	if type(Cfg.RedeemedCodes) ~= "table" then
+		Cfg.RedeemedCodes = {}
+	end
+	Cfg.RedeemedCodes[Code] = true
+	pcall(WriteConfigFile, true) -- persist immediately
+end
+
+-- Merge the saved redeemed-code ledger from the JSON file into the live config
+-- so a fresh autoexec (which does not list the key) cannot wipe it.
+do
+	local FileCfg = ReadConfigFile()
+	if type(FileCfg) == "table" and type(FileCfg.RedeemedCodes) == "table"
+		and type(Env.Kaitun) == "table" then
+		if type(Env.Kaitun.RedeemedCodes) ~= "table" then
+			Env.Kaitun.RedeemedCodes = {}
+		end
+		for Code, Flag in pairs(FileCfg.RedeemedCodes) do
+			if Flag then
+				Env.Kaitun.RedeemedCodes[tostring(Code):upper()] = true
+			end
+		end
+	end
+end
+
 -- live getgenv config wins; the file is the fallback after a teleport. When
 -- getgenv has a config it is FORCED to disk, so a stale file from an older
 -- run can never keep overriding the config the user just set in autoexec.
@@ -443,6 +479,14 @@ local function ApplyUserConfig(User)
 	if type(User.TraitKeep) == "table" then Config.TraitKeep = User.TraitKeep end
 	if type(User.TraitSources) == "table" then Config.TraitSources = User.TraitSources end
 	if Num(User.TraitMinResources) then Config.TraitMinResources = math.floor(Num(User.TraitMinResources)) end
+	-- restore the redeemed-code ledger saved in the config JSON
+	if type(User.RedeemedCodes) == "table" then
+		for Code, Flag in pairs(User.RedeemedCodes) do
+			if Flag then
+				CodeRewarded[tostring(Code):upper()] = true
+			end
+		end
+	end
 end
 
 if type(User) == "table" then
@@ -2382,8 +2426,6 @@ local function RewardFingerprint()
 	}, "|")
 end
 
-local CodeRewarded = {} -- code -> true once it actually granted a reward this session
-
 function Lobby.RedeemCodes()
 	if not Config.RedeemCodes then
 		return
@@ -2426,7 +2468,7 @@ function Lobby.RedeemCodes()
 						Granted = RewardFingerprint() ~= BeforeReward or RedeemedSet()[Code]
 					until Granted or os.clock() >= Deadline
 					if Granted then
-						CodeRewarded[Code] = true
+						MarkCodeRewarded(Code) -- save to the config JSON
 						Now += 1
 						Log("code %s: redeemed (reward applied)", Code)
 					else
