@@ -2347,6 +2347,43 @@ local function WaitForRedeemed(Code, Timeout)
 	return false
 end
 
+-- Social-gated codes ARE redeemed by the server but are never added to the
+-- client's profile.redeemed_codes mirror. The only reliable "it worked" signal
+-- is the actual reward: items / gems / gold / tokens changing.
+local function RewardFingerprint()
+	local P = Account.Profile()
+	local Inv = type(P.inventory) == "table" and P.inventory or {}
+	local Items = type(Inv.normal_items) == "table" and Inv.normal_items or {}
+	local function Flat(Table)
+		local Keys = {}
+		for Key in pairs(type(Table) == "table" and Table or {}) do
+			Keys[#Keys + 1] = tostring(Key)
+		end
+		table.sort(Keys)
+		local Parts = {}
+		for _, Key in ipairs(Keys) do
+			local Value = Table[Key]
+			Parts[#Parts + 1] = Key .. "=" .. (type(Value) == "table" and "{}" or tostring(Value))
+		end
+		return table.concat(Parts, ",")
+	end
+	local Stats = Player:FindFirstChild("_stats")
+	local function Stat(Name)
+		local Value = Stats and Stats:FindFirstChild(Name)
+		return Value and Value:IsA("ValueBase") and tonumber(Value.Value) or 0
+	end
+	return table.concat({
+		"g:" .. tostring(Stat("gem_amount")) .. "/" .. tostring(tonumber(P.gem_amount) or 0),
+		"m:" .. tostring(Stat("resource")) .. "/" .. tostring(tonumber(P.gold_amount) or 0),
+		"t:" .. tostring(tonumber(P.trait_reroll_tokens) or 0),
+		"i:" .. Flat(Items),
+		"r:" .. Flat(P.resources),
+		"b:" .. Flat(P.bought_items),
+	}, "|")
+end
+
+local CodeRewarded = {} -- code -> true once it actually granted a reward this session
+
 function Lobby.RedeemCodes()
 	if not Config.RedeemCodes then
 		return
@@ -2364,39 +2401,38 @@ function Lobby.RedeemCodes()
 		end
 		if not Seen[Code] then
 			Seen[Code] = true
-			-- the profile's redeemed_codes is the ONLY ledger. Read it fresh
-			-- for each code and retry on every lobby visit while it is missing.
-			if RedeemedSet()[Code] then
+			-- A code that already granted its reward this session is done, even
+			-- when the profile's redeemed_codes mirror never lists it.
+			if CodeRewarded[Code] or RedeemedSet()[Code] then
 				continue
 			end
 			local MinLevel = type(Entry) == "table" and tonumber(Entry[2]) or nil
 			if MinLevel and not Config.ForceCodes and Level < MinLevel then
 				Locked = Locked + 1
 			else
-				-- The game's Code UI sends a second "social confirmed" argument.
-				-- Without it, social-gated codes reply "needs_social" forever
-				-- even when the account IS in the group and favorited.
+				-- The game's Code UI passes a second social-confirmation arg.
+				-- Its reply is unreliable (even a fake code can answer nil), so
+				-- success is decided by the reward actually appearing.
+				local BeforeReward = RewardFingerprint()
 				local Ok, Reply = Util.Call(10, InvokeServer, "redeem_code", Code, true)
 				if not Ok then
 					Log("code %s: request failed (%s)", Code, tostring(Reply))
-				elseif Reply == "needs_social" then
-					-- social step genuinely missing: run the group/favorite flow
-					-- and let the next lobby visit retry
-					GroupAndFavorite()
 					Pending += 1
-					Log("code %s: needs social - running group/favorite, will retry", Code)
-				elseif Reply == nil or Reply == "" or Reply == true then
-					if WaitForRedeemed(Code, 3) then
+				else
+					local Granted = false
+					local Deadline = os.clock() + 3
+					repeat
+						task.wait(0.2)
+						Granted = RewardFingerprint() ~= BeforeReward or RedeemedSet()[Code]
+					until Granted or os.clock() >= Deadline
+					if Granted then
+						CodeRewarded[Code] = true
 						Now += 1
-						Log("code %s redeemed", Code)
+						Log("code %s: redeemed (reward applied)", Code)
 					else
 						Pending += 1
-						Log("code %s: not in profile yet - will retry next lobby visit", Code)
-					end
-				else
-					Log("code %s: %s", Code, tostring(Reply))
-					if tostring(Reply) ~= "needs_social" then
-						Pending += 1
+						Log("code %s: no reward change (reply=%s) - will retry next lobby visit",
+							Code, tostring(Reply))
 					end
 				end
 				task.wait(0.3)
