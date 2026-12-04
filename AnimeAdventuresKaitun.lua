@@ -2373,9 +2373,18 @@ function Lobby.RedeemCodes()
 			if MinLevel and not Config.ForceCodes and Level < MinLevel then
 				Locked = Locked + 1
 			else
-				local Ok, Reply = Util.Call(10, InvokeServer, "redeem_code", Code)
+				-- The game's Code UI sends a second "social confirmed" argument.
+				-- Without it, social-gated codes reply "needs_social" forever
+				-- even when the account IS in the group and favorited.
+				local Ok, Reply = Util.Call(10, InvokeServer, "redeem_code", Code, true)
 				if not Ok then
 					Log("code %s: request failed (%s)", Code, tostring(Reply))
+				elseif Reply == "needs_social" then
+					-- social step genuinely missing: run the group/favorite flow
+					-- and let the next lobby visit retry
+					GroupAndFavorite()
+					Pending += 1
+					Log("code %s: needs social - running group/favorite, will retry", Code)
 				elseif Reply == nil or Reply == "" or Reply == true then
 					if WaitForRedeemed(Code, 3) then
 						Now += 1
