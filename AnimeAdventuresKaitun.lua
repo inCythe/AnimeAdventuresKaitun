@@ -2919,12 +2919,13 @@ end
 -- ============================================================================
 -- unit stats - exact stat math from unit_stats.lua
 -- ============================================================================
--- Card damage gains 2.27% per LEVEL. Trait bonuses come from Traits.effects
--- tiers and are ADDED, then multiplied with the potency/speed/range IVs.
--- The level itself MUST come from the game's own calculate_level: the log
--- curve written in unit_stats.lua is only an approximation and is wrong for
--- high xp (62k xp is Lv54 on the card, not Lv16).
-local LEVEL_DAMAGE_STEP = 0.0227
+-- Card damage scales COMPOUND by 1.0226738909276452 per level (the exact
+-- value the game's UnitServiceCore.calculate_level_base_multiplier returns at
+-- Lv100). A linear +2.27%/level is wrong at high levels: Lv54 needs x3.28.
+-- Trait bonuses come from Traits.effects tiers and are ADDED, then multiplied
+-- with the potency/speed/range IVs. The level MUST come from the game's own
+-- calculate_level: the log curve in unit_stats.lua is an approximation.
+local LEVEL_DAMAGE_GROWTH = 1.0226738909276452
 
 local function LevelFromXp(Xp)
 	Xp = tonumber(Xp) or 0
@@ -2983,7 +2984,7 @@ local function CardStats(Unit)
 
 	local Damage = (tonumber(Def.damage) or 0) * Potency
 		* (1 + (Bonus.damage or 0))
-		* (1 + (Level - 1) * LEVEL_DAMAGE_STEP)
+		* math.pow(LEVEL_DAMAGE_GROWTH, Level - 1)
 	local Cooldown = (tonumber(Def.attack_cooldown) or tonumber(Def.cooldown) or 0)
 		/ math.max(0.01, SpeedPot) * (1 + (Bonus.cooldown or 0))
 	local Range = (tonumber(Def.range) or 0) * RangePot * (1 + (Bonus.range or 0))
