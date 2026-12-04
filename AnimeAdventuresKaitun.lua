@@ -2919,9 +2919,11 @@ end
 -- ============================================================================
 -- unit stats - exact stat math from unit_stats.lua
 -- ============================================================================
--- Level comes from xp with the game's XP_MULTIPLIER growth curve (xp 0 => Lv1).
--- Card damage gains 2.27% per level. Trait bonuses come from Traits.effects
+-- Card damage gains 2.27% per LEVEL. Trait bonuses come from Traits.effects
 -- tiers and are ADDED, then multiplied with the potency/speed/range IVs.
+-- The level itself MUST come from the game's own calculate_level: the log
+-- curve written in unit_stats.lua is only an approximation and is wrong for
+-- high xp (62k xp is Lv54 on the card, not Lv16).
 local LEVEL_DAMAGE_STEP = 0.0227
 
 local function LevelFromXp(Xp)
@@ -2929,6 +2931,20 @@ local function LevelFromXp(Xp)
 	if Xp <= 0 then
 		return 1
 	end
+	local function Try(Service)
+		if Service and type(Service.calculate_level) == "function" then
+			local Ok, Level = pcall(Service.calculate_level, nil, Xp)
+			if Ok and tonumber(Level) then
+				return math.max(1, math.floor(tonumber(Level)))
+			end
+		end
+		return nil
+	end
+	local Level = Try(UnitServiceCore) or Try(LevelServiceCore)
+	if Level then
+		return Level
+	end
+	-- fallback only if the game module is unavailable
 	local Growth = tonumber(GameplaySettings.XP_MULTIPLIER) or 1.5
 	return math.max(1, math.floor(math.log(Xp / 100) / math.log(Growth)) + 1)
 end
