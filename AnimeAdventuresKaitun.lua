@@ -4570,14 +4570,25 @@ function Match.Money()
 		return nil
 	end
 	local Now = os.clock()
-	local Held = 0
-	for Index = #Match.Pending, 1, -1 do
-		local Spend = Match.Pending[Index]
-		if Now - Spend.At > 2 or Raw < Spend.Before then
-			table.remove(Match.Pending, Index)
-		else
-			Held += Spend.Cost
+	local Pending = Match.Pending
+	if #Pending > 0 then
+		-- Clear reservations only when the balance has dropped by the SUM of
+		-- every reserved spend. The old check cleared them on ANY drop, so two
+		-- fast upgrades both cleared after the first one landed and the bot
+		-- kept spending money it no longer had.
+		local Baseline, Total = Pending[1].Before, 0
+		for _, Spend in ipairs(Pending) do
+			Total += Spend.Cost
 		end
+		if Raw <= Baseline - Total + 0.5 or Now - Pending[1].At > 5 then
+			for Index = #Pending, 1, -1 do
+				Pending[Index] = nil
+			end
+		end
+	end
+	local Held = 0
+	for _, Spend in ipairs(Pending) do
+		Held += Spend.Cost
 	end
 	return math.max(0, Raw - Held)
 end
@@ -5474,6 +5485,13 @@ function Match.UpgradeTick()
 		end
 	end
 	if not Chosen then
+		return 0
+	end
+	-- re-check immediately before spending: money can replicate down between
+	-- picking the candidate and firing the remote
+	if (Match.Money() or 0) < ChosenCost then
+		Why("money:up", "upgrade %s: balance dropped below %d - skipped",
+			Chosen.UnitId, ChosenCost)
 		return 0
 	end
 
