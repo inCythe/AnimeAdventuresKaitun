@@ -2917,17 +2917,79 @@ end
 
 
 -- ============================================================================
+-- unit stats - exact stat math from unit_stats.lua
+-- ============================================================================
+-- Level comes from xp with the game's XP_MULTIPLIER growth curve (xp 0 => Lv1).
+-- Card damage gains 2.27% per level. Trait bonuses come from Traits.effects
+-- tiers and are ADDED, then multiplied with the potency/speed/range IVs.
+local LEVEL_DAMAGE_STEP = 0.0227
+
+local function LevelFromXp(Xp)
+	Xp = tonumber(Xp) or 0
+	if Xp <= 0 then
+		return 1
+	end
+	local Growth = tonumber(GameplaySettings.XP_MULTIPLIER) or 1.5
+	return math.max(1, math.floor(math.log(Xp / 100) / math.log(Growth)) + 1)
+end
+
+local function TraitBonuses(Unit)
+	local Totals = {}
+	for _, Entry in pairs(type(Unit.traits) == "table" and Unit.traits or {}) do
+		if type(Entry) == "table" then
+			local Id = tostring(Entry.trait or "")
+			local Tier = tonumber(Entry.tier) or 1
+			local Effect = type(Traits.effects) == "table" and Traits.effects[Id] or nil
+			local Values = Effect and (type(Effect.tiers) == "table"
+				and Effect.tiers[Tier] or Effect.stats) or nil
+			if type(Values) == "table" then
+				for Key, Value in pairs(Values) do
+					Totals[Key] = (Totals[Key] or 0) + (tonumber(Value) or 0)
+				end
+			end
+		end
+	end
+	return Totals
+end
+
+-- Card stats for an owned unit, matching unit_stats.lua Dump().
+local function CardStats(Unit)
+	if type(Unit) ~= "table" then
+		return { Damage = 0, Cooldown = 0, Range = 0, Dps = 0, Level = 1 }
+	end
+	local Def = Units[tostring(Unit.unit_id or "")] or {}
+	local IV = type(Unit.trait_stats) == "table" and Unit.trait_stats or {}
+	local Potency = tonumber(IV.potency_stat) or 1
+	local SpeedPot = tonumber(IV.speed_stat) or 1
+	local RangePot = tonumber(IV.range_stat) or 1
+	local Bonus = TraitBonuses(Unit)
+	local Level = LevelFromXp(Unit.xp)
+
+	local Damage = (tonumber(Def.damage) or 0) * Potency
+		* (1 + (Bonus.damage or 0))
+		* (1 + (Level - 1) * LEVEL_DAMAGE_STEP)
+	local Cooldown = (tonumber(Def.attack_cooldown) or tonumber(Def.cooldown) or 0)
+		/ math.max(0.01, SpeedPot) * (1 + (Bonus.cooldown or 0))
+	local Range = (tonumber(Def.range) or 0) * RangePot * (1 + (Bonus.range or 0))
+
+	return {
+		Damage = math.floor(Damage),
+		Cooldown = math.floor(Cooldown * 10 + 0.5) / 10,
+		Range = math.floor(Range * 10 + 0.5) / 10,
+		Dps = Cooldown > 0 and (Damage / Cooldown) or Damage,
+		Level = Level,
+	}
+end
+
+-- ============================================================================
 -- auto sell - keep equipped + locked + one copy of team/compass units,
 -- sell every other level-1 unit so the inventory (cap 100) never overflows
 -- ============================================================================
--- profile.collection.owned_units entries do NOT carry a `level` field - they
--- carry `xp`. The game derives the unit level from that xp via
--- UnitServiceCore.calculate_level (verified live: xp=125 -> level 2,
--- xp=286 -> level 4). Falling back to 0 here made auto sell treat every
--- leveled unit as level 1 and sell it.
+-- profile.collection.owned_units carry `xp`, not `level`. Use the same
+-- xp -> level curve as unit_stats.lua so auto sell and equip agree.
 local function UnitLevelOf(Unit)
 	if type(Unit) ~= "table" then
-		return 0
+		return 1
 	end
 	for _, Key in ipairs({ "level", "upgrade", "unit_level", "_level", "_upgrade", "upgrade_level" }) do
 		local Value = tonumber(Unit[Key])
@@ -2935,23 +2997,10 @@ local function UnitLevelOf(Unit)
 			return Value
 		end
 	end
-	local Xp = tonumber(Unit.xp)
-	if not Xp then
-		return 0
+	if Unit.xp ~= nil then
+		return LevelFromXp(Unit.xp)
 	end
-	if UnitServiceCore and UnitServiceCore.calculate_level then
-		local Ok, Level = pcall(UnitServiceCore.calculate_level, nil, Xp)
-		if Ok and tonumber(Level) then
-			return math.floor(tonumber(Level))
-		end
-	end
-	if LevelServiceCore and LevelServiceCore.calculate_level then
-		local Ok, Level = pcall(LevelServiceCore.calculate_level, nil, Xp)
-		if Ok and tonumber(Level) then
-			return math.floor(tonumber(Level))
-		end
-	end
-	return 0
+	return 1
 end
 
 local PROTECTED_RARITIES = { mythic = true, secret = true }
@@ -3360,156 +3409,13 @@ end
 -- ============================================================================
 -- team
 -- ============================================================================
--- Real per-unit stats live on the collection copy, not in the Units module
--- (the module only has base stats). Live-verified fields:
---   trait_stats = { potency_stat = DAMAGE_MULT, speed_stat = ATTACK_SPEED_MULT,
---                   range_stat = RANGE_MULT },  further_modifiers = {...},
---   xp, shiny, traits. DPS scales with potency * speed and the xp-derived level.
--- Equipped relic stats live on the unique-item entry, not on the unit. The
--- relic uuid is Unit._equipped_relic; profile.inventory.unique_items[n] holds
--- _unique_item_data._unique_relic_data with the real crit/mul buffs (the 27%
--- crit shown on the unit card). Cached per relic uuid.
-local RelicBuffCache = {}
-local function RelicBuffs(Unit)
-	local Uuid = type(Unit._equipped_relic) == "string" and Unit._equipped_relic or nil
-	if not Uuid then
-		return 1, 0
-	end
-	local Cached = RelicBuffCache[Uuid]
-	if Cached then
-		return Cached.Mul, Cached.Crit
-	end
-	local Mul, Crit = 1, 0
-	local Items = Account.Profile().inventory
-	Items = type(Items) == "table" and type(Items.unique_items) == "table" and Items.unique_items or {}
-	for _, Entry in pairs(Items) do
-		if type(Entry) == "table" and Entry.uuid == Uuid then
-			local Data = type(Entry._unique_item_data) == "table"
-				and type(Entry._unique_item_data._unique_relic_data) == "table"
-				and Entry._unique_item_data._unique_relic_data or nil
-			if Data then
-				for _, Buff in pairs(type(Data._core_damage_type_buffs) == "table"
-					and Data._core_damage_type_buffs or {}) do
-					if type(Buff) == "table" then
-						Mul *= 1 + (tonumber(Buff.mul) or 0)
-						Crit += tonumber(Buff.crit) or 0
-					end
-				end
-			end
-			break
-		end
-	end
-	RelicBuffCache[Uuid] = { Mul = Mul, Crit = Crit }
-	return Mul, Crit
-end
+-- All scoring uses CardStats() above, ported from unit_stats.lua.
 
--- Traits.effects is the game's own table (verified live):
---   unique = { stats = { damage = 3, cooldown = -0.1, range = 0.1 } }  (3x dmg!)
---   superior = { tiers = { [1] = { damage = 0.1 }, ... } }
---   nimble = { tiers = { [1] = { cooldown = -0.05 }, ... } }, etc.
-local function TraitEffects(Unit)
-	local EffectDefs = type(Traits.effects) == "table" and Traits.effects or {}
-	local Damage, Cooldown, Range = 1, 1, 1
-	local List = type(Unit.traits) == "table" and Unit.traits or {}
-	for _, Entry in pairs(List) do
-		if type(Entry) == "table" then
-			local Id = Entry.trait
-			local Effect = type(Id) == "string" and EffectDefs[Id] or nil
-			if type(Effect) == "table" then
-				local Stats = type(Effect.stats) == "table" and Effect.stats or {}
-				local Tier = math.floor(tonumber(Entry.tier) or 1)
-				local TierStats = type(Effect.tiers) == "table" and Effect.tiers[Tier] or nil
-				local function Value(Key)
-					local V = tonumber(Stats[Key]) or 0
-					if type(TierStats) == "table" then
-						V += tonumber(TierStats[Key]) or 0
-					end
-					return V
-				end
-				-- damage is additive (Unique = 3 => 4x total), cooldown is negative
-				Damage *= 1 + Value("damage")
-				Cooldown *= 1 / (1 - math.clamp(Value("cooldown"), -0.95, 0))
-				Range *= 1 + Value("range")
-			end
-		end
-	end
-	return Damage, Cooldown, Range
-end
-
-local function TraitMultipliers(Unit)
-	local Stats = type(Unit.trait_stats) == "table" and Unit.trait_stats or {}
-	local Potency = tonumber(Stats.potency_stat) or 1
-	local Speed = tonumber(Stats.speed_stat) or 1
-	local Range = tonumber(Stats.range_stat) or 1
-	local Mods = type(Unit.further_modifiers) == "table" and Unit.further_modifiers or {}
-	for _, Key in ipairs({ "potency_stat", "damage", "damage_multiplier", "dmg" }) do
-		local Value = tonumber(Mods[Key])
-		if Value then
-			Potency *= Value
-		end
-	end
-	for _, Key in ipairs({ "speed_stat", "attack_speed", "speed" }) do
-		local Value = tonumber(Mods[Key])
-		if Value then
-			Speed *= Value
-		end
-	end
-	local RelicMul, RelicCrit = RelicBuffs(Unit)
-	-- crit is a 2x hit, so expected value is 1 + crit chance
-	Potency *= RelicMul * (1 + math.clamp(RelicCrit, 0, 1))
-	-- rolled traits from the game's own effect table (Unique = 3x damage)
-	local TraitDamage, TraitCooldown, TraitRange = TraitEffects(Unit)
-	Potency *= TraitDamage
-	Speed *= TraitCooldown
-	Range *= TraitRange
-	return Potency, Speed, Range
-end
-
--- merge upgrade[] deltas up to the unit's real (xp-derived) level
-local function LevelStats(UnitId, Level)
-	local Def = Units[UnitId]
-	if type(Def) ~= "table" then
-		return {}
-	end
-	local Merged = {}
-	for Key, Value in pairs(Def) do
-		Merged[Key] = Value
-	end
-	if Level > 0 and type(Def.upgrade) == "table" then
-		for Index = 1, Level do
-			local Entry = Def.upgrade[Index]
-			if type(Entry) == "table" then
-				for Key, Value in pairs(Entry) do
-					Merged[Key] = Value
-				end
-			end
-		end
-	end
-	return Merged
-end
-
--- Card-verified damage formula: the module damage is scaled linearly with the
--- unit level, then multiplied by the potency IV. Live check: elyssia_evolved
--- base 2800 at Lv95 -> ~29,206 on the card = 2800 * (1 + 94*0.1) * 1.1055.
--- Level-1 units keep base damage; range/SPA come from the trait_stats IVs.
+-- Equip-best ranking: card DPS from unit_stats.lua, with range as a tiny
+-- tie-breaker. Shiny is cosmetic; rarity/stat_luck are not damage stats.
 local function ScoreUnit(Unit)
-	local Level = UnitLevelOf(Unit)
-	local Def = Units[Unit.unit_id] or {}
-	local Stats = LevelStats(Unit.unit_id, Level)
-	local Damage = tonumber(Stats.damage) or tonumber(Def.damage) or 0
-	local Cooldown = tonumber(Stats.attack_cooldown) or tonumber(Stats.cooldown)
-		or tonumber(Def.attack_cooldown) or 0
-
-	local Potency, Speed, Range = TraitMultipliers(Unit)
-	local LevelScale = 1 + math.max(Level - 1, 0) * 0.1
-	local RealDamage = Damage * LevelScale * Potency
-	local RealCooldown = Cooldown / (Speed > 0 and Speed or 1)
-	local Dps = RealCooldown > 0 and (RealDamage / RealCooldown) or RealDamage
-
-	-- shiny is cosmetic only; stat_luck and rarity are not damage stats.
-	-- range IV is only a tiny tie-breaker.
-	local Score = Dps + (tonumber(Stats.range) or 0) * Range * 0.000001
-	return Score
+	local Card = CardStats(Unit)
+	return Card.Dps + Card.Range * 0.000001
 end
 
 local function BestCopy(UnitId)
@@ -4705,8 +4611,9 @@ function Match.BuildPriority()
 			if Farm then
 				Score = tonumber((StatsAt(UnitId, MaxLevel(UnitId)) or {}).farm_amount) or 0
 			else
-				local Dps, Range = EffectiveDps(UnitId, MaxLevel(UnitId))
-				Score = Dps * Range
+				-- same verified card stats used for equip-best ranking
+				local Card = CardStats(Owned[Entry.Uuid])
+				Score = Card.Dps * Card.Range
 			end
 			List[#List + 1] = {
 				Uuid = Entry.Uuid,
