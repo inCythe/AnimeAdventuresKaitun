@@ -2297,9 +2297,6 @@ local function EnsureCompass()
 	return HasCompassInInventory()
 end
 
--- codes the server ignored this session (never saved to disk)
-local CodeDead = {}
-
 -- One entry point: group join -> Code UI code submit -> handle the prompt.
 -- The compass item in inventory is the only success signal.
 local function GroupAndFavorite()
@@ -2355,9 +2352,8 @@ function Lobby.RedeemCodes()
 		return
 	end
 	local Level = Account.Level()
-	local Redeemed = RedeemedSet()
 	local Seen = {}
-	local Now, Locked = 0, 0
+	local Now, Locked, Pending = 0, 0, 0
 	local SocialCode = tostring(Config.FavoriteCode):upper()
 	for _, Entry in ipairs(Config.Codes) do
 		local Code = tostring(type(Entry) == "table" and Entry[1] or Entry):upper()
@@ -2366,9 +2362,14 @@ function Lobby.RedeemCodes()
 		if Code == SocialCode then
 			continue
 		end
-		local MinLevel = type(Entry) == "table" and tonumber(Entry[2]) or nil
-		if not Seen[Code] and not Redeemed[Code] and not CodeDead[Code] then
+		if not Seen[Code] then
 			Seen[Code] = true
+			-- the profile's redeemed_codes is the ONLY ledger. Read it fresh
+			-- for each code and retry on every lobby visit while it is missing.
+			if RedeemedSet()[Code] then
+				continue
+			end
+			local MinLevel = type(Entry) == "table" and tonumber(Entry[2]) or nil
 			if MinLevel and not Config.ForceCodes and Level < MinLevel then
 				Locked = Locked + 1
 			else
@@ -2377,25 +2378,25 @@ function Lobby.RedeemCodes()
 					Log("code %s: request failed (%s)", Code, tostring(Reply))
 				elseif Reply == nil or Reply == "" or Reply == true then
 					if WaitForRedeemed(Code, 3) then
-						Redeemed[Code] = true
 						Now += 1
 						Log("code %s redeemed", Code)
 					else
-						CodeDead[Code] = true
-						Log("code %s: rejected (invalid, expired or already redeemed)", Code)
+						Pending += 1
+						Log("code %s: not in profile yet - will retry next lobby visit", Code)
 					end
 				else
 					Log("code %s: %s", Code, tostring(Reply))
 					if tostring(Reply) ~= "needs_social" then
-						CodeDead[Code] = true
+						Pending += 1
 					end
 				end
 				task.wait(0.3)
 			end
 		end
 	end
-	if Now > 0 or Locked > 0 then
-		LogT("Codes", "%d redeemed, %d waiting for a higher level (level %d)", Now, Locked, Level)
+	if Now > 0 or Locked > 0 or Pending > 0 then
+		LogT("Codes", "%d redeemed, %d waiting for a higher level, %d pending (level %d)",
+			Now, Locked, Pending, Level)
 	end
 end
 
