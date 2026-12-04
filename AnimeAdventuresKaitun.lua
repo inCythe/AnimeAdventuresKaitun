@@ -4791,6 +4791,29 @@ function Match.SpawnCap(UnitId, Uuid)
 	return nil
 end
 
+-- A few units (Commander/erwin, Windsong/wendy) have a GLOBAL spawn cap:
+-- the value applies to EVERY copy on the field, including copies other
+-- players placed. Their own spawn_cap happens to be the same number, but the
+-- counting scope is different, so it is handled separately below.
+function Match.GlobalCapOf(UnitId)
+	local Def = Units[UnitId]
+	local Cap = type(Def) == "table" and Def.global_spawn_cap or nil
+	return type(Cap) == "number" and Cap or nil
+end
+
+-- Count every placed copy of each unit, regardless of who placed it.
+function Match.AllCounts()
+	local Counts = {}
+	for _, Model in ipairs(Match.OccupancyModels()) do
+		-- summons belong to a placed parent, they are not placements
+		local UnitId = not IsSummon(Model) and Match.UnitIdOf(Model) or nil
+		if UnitId then
+			Counts[UnitId] = (Counts[UnitId] or 0) + 1
+		end
+	end
+	return Counts
+end
+
 function Match.Counts()
 	local Counts, Combat, Farms = {}, 0, 0
 	for _, Model in ipairs(Match.Models()) do
@@ -4819,9 +4842,11 @@ function Match.UnitIdOf(Model)
 		Id = UnitIdForUuid(tostring(Uuid))
 	end
 	if not Id then
-		local Raw = StatValue(Model, "id")
-		if type(Raw) == "string" and Units[Raw] then
-			Id = Raw
+		-- other players' models are not in our collection, so resolve their
+		-- id from the replicated _stats values instead of the uuid
+		local Raw = StatValue(Model, "id") or StatValue(Model, "unit_id")
+		if type(Raw) == "string" then
+			Id = Units[Raw] and Raw or Account.UnitId(Raw)
 		end
 	end
 	if not Id and Units[Model.Name] then
@@ -5340,10 +5365,14 @@ function Match.TryPlace(Entry)
 	if Landing then
 		Match.Claim(Landing, Config.ClaimSeconds)
 	end
+	local CapText = tostring(Match.SpawnCap(Entry.UnitId, Entry.Uuid))
+	if Match.GlobalCapOf(Entry.UnitId) then
+		CapText = CapText .. " global/all-players"
+	end
 	LogT("Place", "%s @%.1f,%.1f | node %.1f,%.1f | path %.1f | cost %d | money %d -> %d | cap %s | models %d -> %d",
 		Tag, Cf.Position.X, Cf.Position.Z, Node.Position.X, Node.Position.Z,
 		Match.PathDistanceXZ(Cf.Position), Cost, MoneyBefore, Match.Money(),
-		tostring(Match.SpawnCap(Entry.UnitId, Entry.Uuid)), Before, #Match.Models())
+		CapText, Before, #Match.Models())
 	return true
 end
 
@@ -5351,11 +5380,16 @@ end
 -- already-prioritised list, attempt it once, and let the next tick re-plan.
 function Match.PlaceTick()
 	local Counts, Combat, Farms = Match.Counts()
+	local AllCounts = Match.AllCounts()
 	local FarmsAllowed = Combat >= Config.MinCombatFirst and Farms < Config.FarmQuota
 	local Money = Match.Money() or 0
 	for _, Entry in ipairs(Match.Priority) do
-		local Cap = Match.SpawnCap(Entry.UnitId, Entry.Uuid)
-		if Cap and (Counts[Entry.UnitId] or 0) < Cap and (not Entry.Farm or FarmsAllowed) then
+		-- global-cap units count EVERY copy on the field (other players too)
+		local GlobalCap = Match.GlobalCapOf(Entry.UnitId)
+		local Cap = GlobalCap or Match.SpawnCap(Entry.UnitId, Entry.Uuid)
+		local Used = GlobalCap and (AllCounts[Entry.UnitId] or 0)
+			or (Counts[Entry.UnitId] or 0)
+		if Cap and Used < Cap and (not Entry.Farm or FarmsAllowed) then
 			local Cost = Match.UnitCost(Entry.UnitId)
 			if Cost and Money >= Cost then
 				return Match.TryPlace(Entry)
