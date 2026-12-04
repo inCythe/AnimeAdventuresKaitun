@@ -221,6 +221,8 @@ local Config = {
 		{ "APRILFOOLS", 20 },
 		{ "MILLIONFAVES", 20 },
 		{ "2BILLIONAA", 50 },
+		{ "NIGHTMAREARENA", 20 },
+		{ "SORRY4SHUTDOWN", 20 },
 	},
 	Claims = true,                -- daily / missions / quests / levels / battlepass
 	AcceptMissions = true,        -- start untaken daily board missions
