@@ -2452,28 +2452,46 @@ function Lobby.RedeemCodes()
 			if MinLevel and not Config.ForceCodes and Level < MinLevel then
 				Locked = Locked + 1
 			else
-				-- The game's Code UI passes a second social-confirmation arg.
-				-- Its reply is unreliable (even a fake code can answer nil), so
-				-- success is decided by the reward actually appearing.
-				local BeforeReward = RewardFingerprint()
-				local Ok, Reply = Util.Call(10, InvokeServer, "redeem_code", Code, true)
+				-- First try WITHOUT the social flag. Only codes that answer
+				-- "needs_social" are social-gated; those get a saved config
+				-- entry. Normal codes rely on the profile ledger only.
+				local Ok, Reply = Util.Call(10, InvokeServer, "redeem_code", Code)
 				if not Ok then
 					Log("code %s: request failed (%s)", Code, tostring(Reply))
 					Pending += 1
+				elseif tostring(Reply):lower() == "needs_social" then
+					-- social-gated: the game's Code UI sends a second confirmation
+					-- arg, and the profile never lists these codes. Verify by the
+					-- actual reward appearing, then persist it to the config.
+					local BeforeReward = RewardFingerprint()
+					local Ok2, Reply2 = Util.Call(10, InvokeServer, "redeem_code", Code, true)
+					if not Ok2 then
+						Log("code %s: social redeem failed (%s)", Code, tostring(Reply2))
+						Pending += 1
+					else
+						local Granted = false
+						local Deadline = os.clock() + 3
+						repeat
+							task.wait(0.2)
+							Granted = RewardFingerprint() ~= BeforeReward
+						until Granted or os.clock() >= Deadline
+						if Granted then
+							MarkCodeRewarded(Code) -- ONLY social codes go into the config
+							Now += 1
+							Log("code %s: redeemed (social, reward applied)", Code)
+						else
+							Pending += 1
+							Log("code %s: social redeem gave no reward - will retry next lobby visit", Code)
+						end
+					end
 				else
-					local Granted = false
-					local Deadline = os.clock() + 3
-					repeat
-						task.wait(0.2)
-						Granted = RewardFingerprint() ~= BeforeReward or RedeemedSet()[Code]
-					until Granted or os.clock() >= Deadline
-					if Granted then
-						MarkCodeRewarded(Code) -- save to the config JSON
+					-- normal code: profile.redeemed_codes is the source of truth
+					if WaitForRedeemed(Code, 3) then
 						Now += 1
-						Log("code %s: redeemed (reward applied)", Code)
+						Log("code %s redeemed", Code)
 					else
 						Pending += 1
-						Log("code %s: no reward change (reply=%s) - will retry next lobby visit",
+						Log("code %s: %s - not confirmed in profile, will retry",
 							Code, tostring(Reply))
 					end
 				end
