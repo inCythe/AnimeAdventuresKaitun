@@ -1387,7 +1387,6 @@ function UI.Overlay()
 	ValueCompass.Size = UDim2.new(1, -142, 0, 26)
 	ValueCompass.TextXAlignment = Enum.TextXAlignment.Left
 	ValueCompass.TextScaled = true
-	ValueCompass.TextWraps = false
 	ValueCompass.TextTruncate = Enum.TextTruncate.None
 	local ValueUnique = AddCard(2, "Unique", "rbxassetid://106165041836099", nil, nil, true)
 	local ValueGems = AddCard(3, "Gems", Icons.Gems)
