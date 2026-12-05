@@ -3914,23 +3914,55 @@ function Lobby.EquipTeam()
 		end
 	end
 
-	-- then the best scoring owned units
+	-- best scoring non-farm units next, but reserve at least one slot for a
+	-- farm unit if any farm is owned - otherwise six combat units fill every
+	-- slot and no farm is ever equipped.
+	local HasFarmOwned = false
+	for _, Unit in pairs(Account.Collection().owned_units or {}) do
+		if type(Unit) == "table" and type(Unit.unit_id) == "string" and IsFarm(Unit.unit_id) then
+			HasFarmOwned = true
+			break
+		end
+	end
+	local ReserveFarm = HasFarmOwned and math.min(1, Slots - #Want) or 0
+
 	local Ranked = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
-		if type(Unit) == "table" and type(Unit.unit_id) == "string" and not Used[Unit.unit_id] then
+		if type(Unit) == "table" and type(Unit.unit_id) == "string" and not Used[Unit.unit_id] and not IsFarm(Unit.unit_id) then
 			Ranked[#Ranked + 1] = { Id = Unit.unit_id, Score = ScoreUnit(Unit) }
 		end
 	end
 	table.sort(Ranked, function(A, B)
 		return A.Score > B.Score
 	end)
+	local MaxCombat = Slots - ReserveFarm
 	for _, Entry in ipairs(Ranked) do
+		if #Want >= MaxCombat then
+			break
+		end
+		Add(Entry.Id)
+	end
+
+	-- farms fill the remaining slots (right side), best farm first
+	local FarmRanked = {}
+	for _, Unit in pairs(Account.Collection().owned_units or {}) do
+		if type(Unit) == "table" and type(Unit.unit_id) == "string" and not Used[Unit.unit_id] and IsFarm(Unit.unit_id) then
+			FarmRanked[#FarmRanked + 1] = { Id = Unit.unit_id, Score = ScoreUnit(Unit) }
+		end
+	end
+	table.sort(FarmRanked, function(A, B)
+		return A.Score > B.Score
+	end)
+	for _, Entry in ipairs(FarmRanked) do
+		if #Want >= Slots then
+			break
+		end
 		Add(Entry.Id)
 	end
 
 	-- Slot order left-to-right: compass unit first, then the best combat units,
 	-- then the farm units at the end (right side). The Order tie-break keeps the
-	-- insertion sequence stable when the farms are moved to the back.
+	-- insertion sequence stable.
 	table.sort(Want, function(A, B)
 		if A.Farm ~= B.Farm then
 			return not A.Farm
