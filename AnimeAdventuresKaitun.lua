@@ -1068,7 +1068,7 @@ function UI.Overlay()
 		BorderSizePixel = 0,
 		Active = false,
 	}, Gui)
-	New("UIGradient", {
+	local BackGradient = New("UIGradient", {
 		Rotation = 65,
 		Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, Theme.Back),
@@ -1692,6 +1692,7 @@ function UI.Overlay()
 	})
 
 	local StartedAt = tick()
+	local UniqueBack = nil -- last Unique state applied to the background
 
 	local function Fmt(Value)
 		local Str = tostring(math.floor(tonumber(Value) or 0))
@@ -1802,6 +1803,21 @@ function UI.Overlay()
 		local UniqueText, UniqueColor = UniqueStatus()
 		ValueUnique.Text = UniqueText
 		ValueUnique.TextColor3 = UniqueColor
+
+		-- once the compass unit lands Unique, switch the black-screen
+		-- background from the normal purple-black to a green-tinted one
+		local HasUnique = UniqueText == "Yes"
+		if HasUnique ~= UniqueBack then
+			UniqueBack = HasUnique
+			local Edge = HasUnique and Color3.fromRGB(5, 22, 15) or Theme.Back
+			local Mid = HasUnique and Color3.fromRGB(12, 62, 40) or Theme.Back2
+			BackGradient.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Edge),
+				ColorSequenceKeypoint.new(0.55, Mid),
+				ColorSequenceKeypoint.new(1, Edge),
+			})
+			Glow.BackgroundColor3 = HasUnique and Theme.Good or Theme.Accent
+		end
 
 		-- bars
 		local Endgame = math.max(Config.TargetLevel, 1)
