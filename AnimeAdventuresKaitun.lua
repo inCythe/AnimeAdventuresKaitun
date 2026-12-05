@@ -1095,39 +1095,47 @@ function UI.Overlay()
 	}, Glow)
 
 	-- content ------------------------------------------------------------------
+	-- Compact base size: everything stays readable on a large screen, and the
+	-- dynamic scaler below shrinks the whole column further on smaller ones.
 	local Content = New("CanvasGroup", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(740, 0),
+		Size = UDim2.fromOffset(680, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1,
 		GroupTransparency = 1,
 	}, Back)
 	New("UIListLayout", {
-		Padding = UDim.new(0, 14),
+		Padding = UDim.new(0, 10),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		HorizontalAlignment = Enum.HorizontalAlignment.Center,
 	}, Content)
 	-- room for the outlines: a CanvasGroup clips anything outside its bounds
 	New("UIPadding", {
-		PaddingLeft = UDim.new(0, 24),
-		PaddingRight = UDim.new(0, 24),
-		PaddingTop = UDim.new(0, 12),
-		PaddingBottom = UDim.new(0, 12),
+		PaddingLeft = UDim.new(0, 16),
+		PaddingRight = UDim.new(0, 16),
+		PaddingTop = UDim.new(0, 10),
+		PaddingBottom = UDim.new(0, 10),
 	}, Content)
 
-	-- scale the whole column to fit the screen: measured from the real content
-	-- height, so adding or removing a section never needs a number changed here
-	local Scale = New("UIScale", {}, Content)
+	-- Resize from the REAL measured size of the content and the actual viewport.
+	-- AbsoluteSize includes UIScale, so dividing by the current scale gives the
+	-- unscaled size. Both width AND height are checked, and there is no high
+	-- minimum scale - a small phone can shrink the panel as far as it needs to.
+	-- 52px is kept clear at the top and bottom so the top-center toggle never
+	-- covers the header.
+	local Scale = New("UIScale", { Scale = 1 }, Content)
+	local TOP_MARGIN = 52
+	local SIDE_MARGIN = 16
 	local function Rescale()
 		local View = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
-		local Natural = Content.AbsoluteSize.Y / math.max(Scale.Scale, 0.01)
-		if Natural < 100 then
-			Natural = 900
-		end
-		-- 100px of vertical margin keeps the content clear of the top switch
-		local Target = math.clamp(math.min(View.X / 780, View.Y / (Natural + 100)), 0.4, 1.3)
-		if math.abs(Target - Scale.Scale) > 0.004 then
+		local Current = math.max(Scale.Scale, 0.01)
+		local NaturalX = math.max(Content.AbsoluteSize.X / Current, 1)
+		local NaturalY = math.max(Content.AbsoluteSize.Y / Current, 1)
+		local AvailableX = math.max(View.X - SIDE_MARGIN * 2, 1)
+		local AvailableY = math.max(View.Y - TOP_MARGIN * 2, 1)
+		local Target = math.clamp(math.min(AvailableX / NaturalX, AvailableY / NaturalY), 0.1, 1.3)
+		if math.abs(Target - Current) > 0.005 then
 			Scale.Scale = Target
 		end
 	end
@@ -1145,22 +1153,22 @@ function UI.Overlay()
 		BackgroundTransparency = 1,
 	}, Content)
 	New("UIListLayout", {
-		Padding = UDim.new(0, 6),
+		Padding = UDim.new(0, 4),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		HorizontalAlignment = Enum.HorizontalAlignment.Center,
 	}, Header)
 	New("ImageLabel", {
 		LayoutOrder = 1,
-		Size = UDim2.fromOffset(112, 112),
+		Size = UDim2.fromOffset(88, 88),
 		BackgroundTransparency = 1,
 		Image = Icons.Logo,
 		ScaleType = Enum.ScaleType.Fit,
 	}, Header)
 	local Sub = Label(Header, {
 		LayoutOrder = 2,
-		Size = UDim2.new(1, 0, 0, 26),
+		Size = UDim2.new(1, 0, 0, 22),
 		Font = Enum.Font.GothamBold,
-		TextSize = 18,
+		TextSize = 16,
 		TextColor3 = Theme.Text,
 		Text = "",
 	})
@@ -1168,18 +1176,18 @@ function UI.Overlay()
 	-- status pill: grows with its text -------------------------------------------
 	local PillRow = New("Frame", {
 		LayoutOrder = 2,
-		Size = UDim2.new(1, 0, 0, 38),
+		Size = UDim2.new(1, 0, 0, 34),
 		BackgroundTransparency = 1,
 	}, Content)
 	local Pill = New("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.fromScale(0.5, 0),
-		Size = UDim2.fromOffset(0, 38),
+		Size = UDim2.fromOffset(0, 34),
 		AutomaticSize = Enum.AutomaticSize.X,
 		BackgroundColor3 = Theme.Panel,
 		BorderSizePixel = 0,
 	}, PillRow)
-	Round(Pill, 19)
+	Round(Pill, 17)
 	New("UIStroke", { Color = Theme.Stroke, Thickness = 1, Transparency = 0.3 }, Pill)
 	New("UIPadding", {
 		PaddingLeft = UDim.new(0, 16),
@@ -1191,7 +1199,7 @@ function UI.Overlay()
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		VerticalAlignment = Enum.VerticalAlignment.Center,
 	}, Pill)
-	New("UISizeConstraint", { MaxSize = Vector2.new(692, 38) }, Pill)
+	New("UISizeConstraint", { MaxSize = Vector2.new(632, 34) }, Pill)
 	local Dot = New("Frame", {
 		LayoutOrder = 1,
 		Size = UDim2.fromOffset(10, 10),
@@ -1204,10 +1212,10 @@ function UI.Overlay()
 	}):Play()
 	local PillText = Label(Pill, {
 		LayoutOrder = 2,
-		Size = UDim2.fromOffset(0, 38),
+		Size = UDim2.fromOffset(0, 34),
 		AutomaticSize = Enum.AutomaticSize.X,
 		Font = Enum.Font.GothamMedium,
-		TextSize = 14,
+		TextSize = 13,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Text = "",
 	})
@@ -1227,25 +1235,25 @@ function UI.Overlay()
 		Round(Frame, 16)
 		GradientStroke(Frame, 1.5)
 		New("UIPadding", {
-			PaddingTop = UDim.new(0, 14),
-			PaddingBottom = UDim.new(0, 14),
-			PaddingLeft = UDim.new(0, 14),
-			PaddingRight = UDim.new(0, 14),
+			PaddingTop = UDim.new(0, 10),
+			PaddingBottom = UDim.new(0, 10),
+			PaddingLeft = UDim.new(0, 12),
+			PaddingRight = UDim.new(0, 12),
 		}, Frame)
 		New("UIListLayout", {
-			Padding = UDim.new(0, 10),
+			Padding = UDim.new(0, 8),
 			SortOrder = Enum.SortOrder.LayoutOrder,
 		}, Frame)
 
 		local Head = New("Frame", {
 			LayoutOrder = 1,
-			Size = UDim2.new(1, 0, 0, 18),
+			Size = UDim2.new(1, 0, 0, 16),
 			BackgroundTransparency = 1,
 		}, Frame)
 		Label(Head, {
 			Size = UDim2.new(0.6, 0, 1, 0),
 			Font = Enum.Font.GothamBold,
-			TextSize = 13,
+			TextSize = 12,
 			TextColor3 = Theme.Muted,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Text = string.upper(Title),
@@ -1255,7 +1263,7 @@ function UI.Overlay()
 			Position = UDim2.fromScale(1, 0),
 			Size = UDim2.new(0.4, 0, 1, 0),
 			Font = Enum.Font.GothamBold,
-			TextSize = 13,
+			TextSize = 12,
 			TextColor3 = Theme.Muted,
 			TextXAlignment = Enum.TextXAlignment.Right,
 			Text = "",
@@ -1273,8 +1281,8 @@ function UI.Overlay()
 	-- stats: two even columns, cells are half the width minus half the gap
 	local StatsBody = Section(3, "Account")
 	New("UIGridLayout", {
-		CellSize = UDim2.new(0.5, -6, 0, 60),
-		CellPadding = UDim2.fromOffset(12, 12),
+		CellSize = UDim2.new(0.5, -4, 0, 52),
+		CellPadding = UDim2.fromOffset(8, 8),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		FillDirection = Enum.FillDirection.Horizontal,
 		HorizontalAlignment = Enum.HorizontalAlignment.Left,
@@ -1397,19 +1405,19 @@ function UI.Overlay()
 		Round(Card, 12)
 		New("UIStroke", { Color = Theme.Stroke, Thickness = 1, Transparency = 0.5 }, Card)
 		New("UIPadding", {
-			PaddingLeft = UDim.new(0, 9),
-			PaddingRight = UDim.new(0, 12),
+			PaddingLeft = UDim.new(0, 7),
+			PaddingRight = UDim.new(0, 9),
 		}, Card)
 		New("UIListLayout", {
 			FillDirection = Enum.FillDirection.Horizontal,
-			Padding = UDim.new(0, 10),
+			Padding = UDim.new(0, 8),
 			SortOrder = Enum.SortOrder.LayoutOrder,
 			VerticalAlignment = Enum.VerticalAlignment.Center,
 		}, Card)
 
 		local IconBox = New("Frame", {
 			LayoutOrder = 1,
-			Size = UDim2.fromOffset(42, 42),
+			Size = UDim2.fromOffset(36, 36),
 			BackgroundColor3 = Color3.fromRGB(10, 12, 22), -- dark token background
 			BorderSizePixel = 0,
 		}, Card)
@@ -1429,35 +1437,35 @@ function UI.Overlay()
 			RainbowGradient(Image)
 		end
 
-		-- icon (42) + gap (10) are taken off the width, the rest is text
+		-- icon (36) + gap (8) are taken off the width, the rest is text
 		local TextColumn = New("Frame", {
 			LayoutOrder = 2,
-			Size = UDim2.new(1, -52, 1, 0),
+			Size = UDim2.new(1, -44, 1, 0),
 			BackgroundTransparency = 1,
 		}, Card)
 		New("UIListLayout", {
-			Padding = UDim.new(0, 2),
+			Padding = UDim.new(0, 1),
 			SortOrder = Enum.SortOrder.LayoutOrder,
 			VerticalAlignment = Enum.VerticalAlignment.Center,
 		}, TextColumn)
 		Label(TextColumn, {
 			LayoutOrder = 1,
-			Size = UDim2.new(1, 0, 0, 16),
+			Size = UDim2.new(1, 0, 0, 14),
 			Font = Enum.Font.GothamMedium,
-			TextSize = 12,
+			TextSize = 11,
 			TextColor3 = Theme.Muted,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Text = Caption,
 		})
 		local Value = Label(TextColumn, {
 			LayoutOrder = 2,
-			Size = UDim2.new(1, 0, 0, 24),
+			Size = UDim2.new(1, 0, 0, 20),
 			Font = Enum.Font.GothamBold,
 			TextScaled = true,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Text = "-",
 		})
-		New("UITextSizeConstraint", { MaxTextSize = 20, MinTextSize = 10 }, Value)
+		New("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 8 }, Value)
 		return Value
 	end
 
@@ -1472,20 +1480,20 @@ function UI.Overlay()
 	-- progress bars: same section style as the stats ----------------------------
 	local BarsBody = Section(4, "Progress")
 	New("UIListLayout", {
-		Padding = UDim.new(0, 12),
+		Padding = UDim.new(0, 8),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}, BarsBody)
 
 	local function AddBar(Order, Caption)
 		local Row = New("Frame", {
 			LayoutOrder = Order,
-			Size = UDim2.new(1, 0, 0, 40),
+			Size = UDim2.new(1, 0, 0, 34),
 			BackgroundTransparency = 1,
 		}, BarsBody)
 		Label(Row, {
-			Size = UDim2.new(1, 0, 0, 16),
+			Size = UDim2.new(1, 0, 0, 14),
 			Font = Enum.Font.GothamMedium,
-			TextSize = 12,
+			TextSize = 11,
 			TextColor3 = Theme.Muted,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Text = Caption,
@@ -1495,8 +1503,8 @@ function UI.Overlay()
 		-- outward, so the track is inset 2px), a vertical cyan -> blue fill with
 		-- square corners, and big white text with a thick black outline
 		local Track = New("Frame", {
-			Position = UDim2.fromOffset(2, 24),
-			Size = UDim2.new(1, -4, 0, 13),
+			Position = UDim2.fromOffset(2, 19),
+			Size = UDim2.new(1, -4, 0, 12),
 			BackgroundColor3 = Color3.fromRGB(0, 0, 38),
 			BorderSizePixel = 0,
 		}, Row)
@@ -1522,7 +1530,7 @@ function UI.Overlay()
 		local Percent = Label(Track, {
 			Size = UDim2.fromScale(1, 1),
 			Font = Enum.Font.GothamBlack,
-			TextSize = 18,
+			TextSize = 15,
 			TextColor3 = Color3.fromRGB(248, 248, 255),
 			TextXAlignment = Enum.TextXAlignment.Center,
 			Text = "",
@@ -1543,9 +1551,24 @@ function UI.Overlay()
 	local SetGemBar = AddBar(2, "Gems to hunt")
 
 	-- redeemed codes: a third section in the same column, chips in the same
-	-- two-column grid as the stat cards (the favorite/compass code is skipped)
+	-- two-column grid as the stat cards (the favorite/compass code is skipped).
+	-- Redeemed chips are pushed to the front by RefreshCodes below.
 	local CodeChips = {}
 	local CodeCountLabel = nil
+	local function RedeemedCodeSet()
+		local Set = {}
+		local Raw = Account.Profile().redeemed_codes
+		if type(Raw) == "table" then
+			for Code, Value in pairs(Raw) do
+				if type(Value) == "string" then
+					Set[tostring(Value):upper()] = true
+				elseif Value then
+					Set[tostring(Code):upper()] = true
+				end
+			end
+		end
+		return Set
+	end
 	do
 		local Entries = {}
 		for _, Entry in ipairs(Config.Codes) do
@@ -1558,8 +1581,8 @@ function UI.Overlay()
 			local Body, Right = Section(5, "Redeemed codes")
 			CodeCountLabel = Right
 			New("UIGridLayout", {
-				CellSize = UDim2.new(0.5, -6, 0, 34),
-				CellPadding = UDim2.fromOffset(12, 8),
+				CellSize = UDim2.new(0.5, -4, 0, 30),
+				CellPadding = UDim2.fromOffset(8, 6),
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				FillDirection = Enum.FillDirection.Horizontal,
 				HorizontalAlignment = Enum.HorizontalAlignment.Left,
@@ -1570,15 +1593,15 @@ function UI.Overlay()
 					BackgroundColor3 = Theme.Card,
 					BorderSizePixel = 0,
 				}, Body)
-				Round(Chip, 12)
+				Round(Chip, 10)
 				New("UIStroke", { Color = Theme.Stroke, Thickness = 1, Transparency = 0.5 }, Chip)
 				New("UIPadding", {
-					PaddingLeft = UDim.new(0, 12),
-					PaddingRight = UDim.new(0, 12),
+					PaddingLeft = UDim.new(0, 8),
+					PaddingRight = UDim.new(0, 8),
 				}, Chip)
 				New("UIListLayout", {
 					FillDirection = Enum.FillDirection.Horizontal,
-					Padding = UDim.new(0, 8),
+					Padding = UDim.new(0, 6),
 					SortOrder = Enum.SortOrder.LayoutOrder,
 					VerticalAlignment = Enum.VerticalAlignment.Center,
 				}, Chip)
@@ -1589,33 +1612,35 @@ function UI.Overlay()
 					BorderSizePixel = 0,
 				}, Chip)
 				Round(ChipDot, 4)
-				-- dot (8) + two gaps (16) + status (56) are taken off the width
+				-- dot (8) + two gaps (12) + status (50) are taken off the width
 				local CodeText = Label(Chip, {
 					LayoutOrder = 2,
-					Size = UDim2.new(1, -80, 1, 0),
+					Size = UDim2.new(1, -70, 1, 0),
 					Font = Enum.Font.GothamMedium,
 					TextScaled = true,
 					TextXAlignment = Enum.TextXAlignment.Left,
 					Text = Code,
 				})
-				New("UITextSizeConstraint", { MaxTextSize = 12, MinTextSize = 8 }, CodeText)
+				New("UITextSizeConstraint", { MaxTextSize = 11, MinTextSize = 8 }, CodeText)
 				local ChipStatus = Label(Chip, {
 					LayoutOrder = 3,
-					Size = UDim2.new(0, 56, 1, 0),
+					Size = UDim2.new(0, 50, 1, 0),
 					Font = Enum.Font.GothamBold,
-					TextSize = 11,
+					TextSize = 10,
 					TextXAlignment = Enum.TextXAlignment.Right,
 					Text = "Pending",
 				})
-				CodeChips[#CodeChips + 1] = { Code = Code, Dot = ChipDot, Status = ChipStatus }
+				CodeChips[#CodeChips + 1] = {
+					Code = Code, Instance = Chip, Dot = ChipDot, Status = ChipStatus, Done = false,
+				}
 			end
 		end
 	end
 
 	Label(Content, {
 		LayoutOrder = 6,
-		Size = UDim2.new(1, 0, 0, 16),
-		TextSize = 12,
+		Size = UDim2.new(1, 0, 0, 14),
+		TextSize = 11,
 		TextColor3 = Theme.Muted,
 		Text = "Use the button at the top to toggle the black screen",
 	})
@@ -1753,26 +1778,28 @@ function UI.Overlay()
 	ToggleGui.Parent = Holder
 
 	local function RefreshCodes()
-		local Set = {}
-		local Raw = Account.Profile().redeemed_codes
-		if type(Raw) == "table" then
-			for Code, Value in pairs(Raw) do
-				if type(Value) == "string" then
-					Set[tostring(Value):upper()] = true
-				elseif Value then
-					Set[tostring(Code):upper()] = true
-				end
+		local Set = RedeemedCodeSet()
+		local Done = 0
+		-- two passes: count the redeemed ones, then lay them out first in the
+		-- grid (LayoutOrder drives UIGridLayout) with pending ones after them
+		for _, Chip in ipairs(CodeChips) do
+			Chip.Done = Set[Chip.Code] == true or CodeRewarded[Chip.Code] == true
+			if Chip.Done then
+				Done += 1
 			end
 		end
-		local Done = 0
+		local DoneIndex, PendingIndex = 0, 0
 		for _, Chip in ipairs(CodeChips) do
-			local Ok = Set[Chip.Code] == true or CodeRewarded[Chip.Code] == true
-			if Ok then
-				Done = Done + 1
+			if Chip.Done then
+				DoneIndex += 1
+				Chip.Instance.LayoutOrder = DoneIndex
+			else
+				PendingIndex += 1
+				Chip.Instance.LayoutOrder = Done + PendingIndex
 			end
-			Chip.Dot.BackgroundColor3 = Ok and Theme.Good or Theme.Bad
-			Chip.Status.Text = Ok and "Done" or "Pending"
-			Chip.Status.TextColor3 = Ok and Theme.Good or Theme.Bad
+			Chip.Dot.BackgroundColor3 = Chip.Done and Theme.Good or Theme.Bad
+			Chip.Status.Text = Chip.Done and "Done" or "Pending"
+			Chip.Status.TextColor3 = Chip.Done and Theme.Good or Theme.Bad
 		end
 		if CodeCountLabel then
 			CodeCountLabel.Text = ("%d / %d"):format(Done, #CodeChips)
