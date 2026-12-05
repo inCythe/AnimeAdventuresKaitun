@@ -3914,17 +3914,15 @@ function Lobby.EquipTeam()
 		end
 	end
 
-	-- best scoring non-farm units next, but reserve at least one slot for a
-	-- farm unit if any farm is owned - otherwise six combat units fill every
-	-- slot and no farm is ever equipped.
-	local HasFarmOwned = false
+	-- count all owned farms so every one gets a reserved slot at the end.
+	-- without this, six combat units fill every slot and no farm is equipped.
+	local OwnedFarms = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
 		if type(Unit) == "table" and type(Unit.unit_id) == "string" and IsFarm(Unit.unit_id) then
-			HasFarmOwned = true
-			break
+			OwnedFarms[#OwnedFarms + 1] = Unit.unit_id
 		end
 	end
-	local ReserveFarm = HasFarmOwned and math.min(1, Slots - #Want) or 0
+	local ReserveFarm = math.min(#OwnedFarms, math.max(0, Slots - #Want))
 
 	local Ranked = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
