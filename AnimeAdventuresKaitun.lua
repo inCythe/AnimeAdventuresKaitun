@@ -260,6 +260,7 @@ local Config = {
 	MatchmakingCooldown = 20,   -- wait after a timed-out queue before requeueing
 	QueueTimeout = 300,         -- leave the queue after 5 minutes still unjoined
 	MatchIdleTimeout = 300,     -- leave a match that never starts within 5 minutes
+	JoinTimeout = 300,          -- rejoin this place if no story/challenge joins in 5 minutes
 
 	-- auto trait reroll (compass unit; Unique is always kept) ----------------
 	AutoTrait = true,
@@ -677,6 +678,15 @@ function Util.LookAt(Position, Target)
 		return CFrame.new(Position)
 	end
 	return CFrame.lookAt(Position, Flat)
+end
+
+-- Last resort for a stuck lobby/match: rejoin this place so the whole script
+-- starts fresh on a new server instead of sitting idle forever.
+local function RejoinThisPlace()
+	LogT("Lobby", "rejoining place %d to clear a stuck state", game.PlaceId)
+	pcall(function()
+		game:GetService("TeleportService"):Teleport(game.PlaceId)
+	end)
 end
 
 -- ============================================================================
@@ -2623,6 +2633,10 @@ end
 local Lobby = {}
 local Match = {}
 
+-- Most recent story/infinite/challenge join attempt (os.clock()). The lobby
+-- watchdog uses this to rejoin the place if no match ever starts.
+Lobby.LastJoinAttempt = 0
+
 -- redeemed_codes is the game's own ledger under session.profile_data: a LIST
 -- of strings or a MAP { CODE = true }. WaitForRedeemed polls it after each
 -- redeem, so no local file copy is needed.
@@ -4150,6 +4164,7 @@ function Lobby.InfiniteStage()
 end
 
 local function JoinSolo(LevelId, Difficulty, SkipWorld)
+	Lobby.LastJoinAttempt = os.clock()
 	for Attempt = 1, 3 do
 		local Model = EnsureLobby(LevelId)
 		if not Model then
@@ -4399,6 +4414,7 @@ end
 local QUEUE_CONFIRM_TIMEOUT = 5
 
 function Lobby.JoinChallenge(Def, Uuid)
+	Lobby.LastJoinAttempt = os.clock()
 	if Lobby.Queued() and Lobby.QueueMap() == Def.Map then
 		return true
 	end
@@ -4701,6 +4717,22 @@ function Lobby.Run()
 	Lobby.RedeemCodes()
 	Lobby.Claims()
 	Lobby.Bootstrap() -- compass -> summon -> equip -> sell -> traits
+
+	-- Watchdog: a story/infinite/challenge join can fail silently (lock/queue
+	-- refused, teleport never happens). If no match starts within JoinTimeout,
+	-- rejoin this place so the bot starts over on a fresh server.
+	Lobby.LastJoinAttempt = 0
+	task.spawn(function()
+		while Loader.IsLobby do
+			if not Env.AAKaitunStop and Lobby.LastJoinAttempt > 0
+				and os.clock() - Lobby.LastJoinAttempt >= Config.JoinTimeout then
+				LogT("Lobby", "no match joined in %ds - rejoining place", Config.JoinTimeout)
+				RejoinThisPlace()
+				return
+			end
+			task.wait(2)
+		end
+	end)
 
 	while Loader.IsLobby do
 		if os.clock() - LastSettings >= 15 then
@@ -6175,6 +6207,7 @@ function Match.Finish()
 	end
 	Log("still on the end screen - forcing the lobby")
 	Util.Fire("teleport_back_to_lobby")
+	RejoinThisPlace()
 end
 
 function Match.Run()
@@ -6304,10 +6337,12 @@ function Match.Run()
 			end
 			WasFinished = Finished
 			if not Finished and os.clock() - PreGameSince >= Config.MatchIdleTimeout then
-				LogT("Match", "idle for %ds with no game start - leaving to lobby",
+				LogT("Match", "idle for %ds with no game start - rejoining this place",
 					Config.MatchIdleTimeout)
 				Util.Fire("teleport_back_to_lobby")
 				task.wait(2)
+				-- also force a place rejoin in case the remote did not move us
+				RejoinThisPlace()
 				return
 			end
 			if Finished and not Handled then
