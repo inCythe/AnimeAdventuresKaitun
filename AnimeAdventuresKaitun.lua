@@ -3893,7 +3893,9 @@ function Lobby.EquipTeam()
 		local Copy = BestCopy(UnitId)
 		if Copy then
 			Used[UnitId] = true
-			Want[#Want + 1] = { Uuid = Copy.Uuid, Farm = IsFarm(UnitId) }
+			Want[#Want + 1] = {
+				Uuid = Copy.Uuid, Farm = IsFarm(UnitId), Order = #Want + 1,
+			}
 		end
 	end
 
@@ -3927,12 +3929,13 @@ function Lobby.EquipTeam()
 	end
 
 	-- Slot order left-to-right: compass unit first, then the best combat units,
-	-- then the farm units at the end (right side).
+	-- then the farm units at the end (right side). The Order tie-break keeps the
+	-- insertion sequence stable when the farms are moved to the back.
 	table.sort(Want, function(A, B)
 		if A.Farm ~= B.Farm then
 			return not A.Farm
 		end
-		return false
+		return A.Order < B.Order
 	end)
 
 	local Target = {}
@@ -3940,12 +3943,21 @@ function Lobby.EquipTeam()
 		Target[Entry.Uuid] = Slot
 	end
 
-	-- already correct? leave it alone (no unequip flicker)
+	-- already correct? leave it alone (no unequip flicker). The game only
+	-- fills slots left-to-right, so the slot positions must match too.
+	local function SlotMap()
+		local Map = {}
+		for Slot, Uuid in pairs(Account.Collection().equipped_units or {}) do
+			Map[tonumber(Slot) or 0] = tostring(Uuid)
+		end
+		return Map
+	end
 	local Current = EquippedSet()
+	local SlotsNow = SlotMap()
 	local Same = Util.Count(Current) == #Want
 	if Same then
-		for Uuid in pairs(Target) do
-			if not Current[Uuid] then
+		for Uuid, Slot in pairs(Target) do
+			if not Current[Uuid] or SlotsNow[Slot] ~= Uuid then
 				Same = false
 				break
 			end
@@ -3973,34 +3985,24 @@ function Lobby.EquipTeam()
 		task.wait(0.3)
 	end
 
-	for Pass = 1, 3 do
-		local InSlots = EquippedSet()
-		local Missing = {}
-		for Uuid, Slot in pairs(Target) do
-			if not InSlots[Uuid] then
-				Missing[#Missing + 1] = { Uuid = Uuid, Slot = Slot }
-			end
-		end
-		if #Missing == 0 then
-			break
-		end
-		for _, Entry in ipairs(Missing) do
+	-- equip in slot order (1 left -> 6 right). equip_unit takes the UUID only;
+	-- the server fills the first empty slot, so equipping in order puts the
+	-- compass in slot 1, best units after, farms at the end.
+	for Slot, Entry in ipairs(Want) do
+		local Uuid = Entry.Uuid
+		if not EquippedSet()[Uuid] then
 			task.wait(0.5)
-			if Pass == 1 then
-				Util.Call(10, InvokeServer, "equip_unit", Entry.Uuid)
-			else
-				Util.Call(10, InvokeServer, "equip_unit", Entry.Uuid, Entry.Slot)
-			end
+			Util.Call(10, InvokeServer, "equip_unit", Uuid)
 		end
 	end
 
 	-- wait for the replicated equipment state before declaring the slots full
-	local VerifyDeadline = os.clock() + 6
+	local VerifyDeadline = os.clock() + 8
 	while os.clock() < VerifyDeadline do
-		local Now = EquippedSet()
+		local Now = SlotMap()
 		local Missing = 0
-		for Uuid in pairs(Target) do
-			if not Now[Uuid] then
+		for Slot, Entry in ipairs(Want) do
+			if Now[Slot] ~= Entry.Uuid then
 				Missing += 1
 			end
 		end
