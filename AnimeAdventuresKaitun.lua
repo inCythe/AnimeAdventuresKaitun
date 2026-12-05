@@ -3905,25 +3905,19 @@ function Lobby.EquipTeam()
 		Add(Compass)
 	end
 
-	-- 2) configured Team units next, in order (only if owned); these take
-	--    priority over best units for their slots
+	-- 2) configured Team units next, in order (only if owned). Combat team
+	--    units take priority over best units for their slots; farm team units
+	--    are left for the farm step so they always sort to the end.
 	if type(Config.Team) == "table" then
 		for _, Id in ipairs(Config.Team) do
-			Add(Id)
+			if not IsFarm(Account.UnitId(Id)) then
+				Add(Id)
+			end
 		end
 	end
 
-	-- count all owned farms so every one gets a reserved slot at the end
-	local OwnedFarms = {}
-	for _, Unit in pairs(Account.Collection().owned_units or {}) do
-		if type(Unit) == "table" and type(Unit.unit_id) == "string" and IsFarm(Unit.unit_id) then
-			OwnedFarms[#OwnedFarms + 1] = Unit.unit_id
-		end
-	end
-	local ReserveFarm = math.min(#OwnedFarms, math.max(0, Slots - #Want))
-
-	-- 3) fill remaining non-farm slots with best units (left to right)
-	local MaxCombat = Slots - ReserveFarm
+	-- 3) fill every remaining slot with best units (left to right). Combat
+	--    units get priority for ALL slots; farms only take what is left.
 	local Ranked = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
 		if type(Unit) == "table" and type(Unit.unit_id) == "string" and not Used[Unit.unit_id] and not IsFarm(Unit.unit_id) then
@@ -3934,13 +3928,13 @@ function Lobby.EquipTeam()
 		return A.Score > B.Score
 	end)
 	for _, Entry in ipairs(Ranked) do
-		if #Want >= MaxCombat then
+		if #Want >= Slots then
 			break
 		end
 		Add(Entry.Id)
 	end
 
-	-- 4) farms fill the remaining slots (right side), best farm first
+	-- 4) farms fill only leftover slots (right side), best farm first
 	local FarmRanked = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
 		if type(Unit) == "table" and type(Unit.unit_id) == "string" and not Used[Unit.unit_id] and IsFarm(Unit.unit_id) then
