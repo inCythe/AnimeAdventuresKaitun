@@ -242,10 +242,6 @@ local Config = {
 	FarmQuota = 3,
 	PlaceUntilFull = true,        -- place while something is placeable
 	ClaimSeconds = 3,
-	RejectCooldown = 10,
-	BlockedCooldown = 20,
-	RescanAfterFails = 3,
-	UpgradesPerTick = 3,
 	ActionDelay = 0.5,
 
 	-- votes ------------------------------------------------------------------
@@ -1608,18 +1604,18 @@ function UI.Overlay()
 	ToggleGui.Parent = Holder
 
 	local Toggle = New("TextButton", {
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -16, 1, -16),
-		Size = UDim2.fromOffset(190, 40),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 8),
+		Size = UDim2.fromOffset(120, 26),
 		BackgroundColor3 = Theme.Panel,
 		BorderSizePixel = 0,
 		AutoButtonColor = true,
 		Font = Enum.Font.GothamMedium,
-		TextSize = 14,
+		TextSize = 11,
 		TextColor3 = Theme.Text,
 		Text = "",
 	}, ToggleGui)
-	Round(Toggle, 20)
+	Round(Toggle, 13)
 	New("UIStroke", { Color = Theme.Stroke, Thickness = 1.5, Transparency = 0.1 }, Toggle)
 
 	local function ApplyBlack(Value)
@@ -3405,13 +3401,6 @@ function Lobby.NeedTraitRoll()
 	return NextTraitSource(TraitResources(), Exhausted, UnitId) ~= nil
 end
 
--- Trait rolls wait for the daily challenge: NeedTraitRoll() stays pure so a
--- match can still leave for the lobby, while CanRollTraits() is the lobby-side
--- gate that keeps challenges ahead of rerolls.
-function Lobby.CanRollTraits()
-	return Lobby.NeedTraitRoll() and not Lobby.DailyChallengePending()
-end
-
 function Lobby.HuntTarget()
 	return Account.CompassUnit()
 end
@@ -4083,9 +4072,8 @@ local function ChallengesEnabled()
 	return Config.DoChallenges == true
 end
 
--- True only while the daily challenge is actually joinable and still pending.
--- Level gates and the Challenges toggle are respected so traits are never
--- blocked by a challenge this run would not queue anyway.
+-- True only while a daily challenge is actually joinable and still pending.
+-- Trait rolls wait for it so challenges are always cleared first.
 function Lobby.DailyChallengePending()
 	if not ChallengesEnabled() then
 		return false
@@ -4100,6 +4088,11 @@ function Lobby.DailyChallengePending()
 		end
 	end
 	return false
+end
+
+-- Trait rolls are gated on the daily challenge being done.
+function Lobby.CanRollTraits()
+	return Lobby.NeedTraitRoll() and not Lobby.DailyChallengePending()
 end
 
 -- exact challenge slot from the server clock - no grace window
@@ -4376,7 +4369,7 @@ function Lobby.Bootstrap()
 		Lobby.AutoSell()
 		SellDone = true
 	end
-	-- 5) traits on the compass unit once the daily challenge is cleared
+	-- 5) traits on the compass unit, only after the daily challenge is cleared
 	local CompassUnit = Account.CompassUnit()
 	if CompassUnit and Lobby.CanRollTraits() then
 		Lobby.AutoRollTraits(CompassUnit)
@@ -4412,7 +4405,7 @@ function Lobby.Run()
 		UI.Lobby()
 	end
 	if Config.StatsOverlay then
-		UI.Overlay()
+		UI.Overlay() -- full stats dashboard in the lobby too
 	end
 
 	GroupAndFavorite() -- join group + favorite game before claiming codes
@@ -4467,9 +4460,7 @@ Match.Priority = {}
 Match.Rank = {}
 Match.Slots = {}
 Match.Caps = {}   -- uuid -> real spawn cap resolved from the game UI
-Match.Fails = 0
 Match.Need = true
-Match.Tries = 0
 Match.LastScan = -100
 Match.LastMapId = nil
 
@@ -4594,9 +4585,20 @@ function Match.CanPlaceOn(UnitId, Kind)
 	return (Def.hill_unit == true) == (Kind == "hill")
 end
 
+-- The game's live cost multiplier (High Cost challenges etc). This is the
+-- ONLY source of truth for how much a place/upgrade actually costs.
+local function CostScale()
+	local Data = workspace:FindFirstChild("_DATA")
+	local Mods = Data and Data:FindFirstChild("GameModifiers")
+	local Value = Mods and Mods:FindFirstChild("player_cost_scale")
+	local Scale = Value and Value:IsA("ValueBase") and tonumber(Value.Value) or 1
+	return Scale and Scale > 0 and Scale or 1
+end
+
 function Match.UnitCost(UnitId)
 	local Def = Units[UnitId]
-	return type(Def) == "table" and tonumber(Def.cost) or nil
+	local Cost = type(Def) == "table" and tonumber(Def.cost) or nil
+	return Cost and Cost * CostScale() or nil
 end
 
 local function NextUpgradeCost(UnitId, Level)
@@ -4605,7 +4607,8 @@ local function NextUpgradeCost(UnitId, Level)
 		return nil
 	end
 	local Entry = Def.upgrade[Level + 1]
-	return type(Entry) == "table" and tonumber(Entry.cost) or nil
+	local Cost = type(Entry) == "table" and tonumber(Entry.cost) or nil
+	return Cost and Cost * CostScale() or nil
 end
 
 -- ============================================================================
@@ -4691,33 +4694,11 @@ function Match.OccupancyModels()
 	return Out
 end
 
--- The replicated money stat lags the server. Keep ONE spend outstanding at a
--- time: while it is unconfirmed Match.Money() reports 0, so place/upgrade can
--- never pipeline several actions against the same stale balance.
+-- The replicated money stat lags the server. Reserve every spend we fire and
+-- subtract it from affordability until the balance actually drops, so two
+-- actions in a row can never be sent against the same money.
 Match.Pending = {}
 Match.LastAction = 0
-Match.BrokeUntil = 0
-local SPEND_CONFIRM_TIMEOUT = 2
-
-local MoneyRejectWords = { "money", "yen", "fund", "enough", "cost", "gold", "resource" }
-local function IsMoneyReject(Result)
-	if type(Result) ~= "string" then
-		return false
-	end
-	local S = Result:lower()
-	for _, Word in ipairs(MoneyRejectWords) do
-		if S:find(Word, 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
-local function NoteSpendReject(Result)
-	if IsMoneyReject(Result) then
-		Match.BrokeUntil = os.clock() + 20
-	end
-end
 
 function Match.CanAct()
 	return os.clock() - Match.LastAction >= Config.ActionDelay
@@ -4728,36 +4709,39 @@ function Match.Money()
 	if not Raw then
 		return nil
 	end
-	if os.clock() < Match.BrokeUntil then
-		return 0
-	end
+	local Now = os.clock()
 	local Pending = Match.Pending
-	for Index = #Pending, 1, -1 do
-		local Spend = Pending[Index]
-		local Confirmed = Raw <= Spend.Before - Spend.Cost + 0.5
-			or math.abs(Raw - Spend.Before) > 0.5
-		if Spend.Failed or Confirmed then
-			table.remove(Pending, Index)
+	if #Pending > 0 then
+		-- Clear reservations only when the balance has dropped by the SUM of
+		-- every reserved spend. The old check cleared them on ANY drop, so two
+		-- fast upgrades both cleared after the first one landed and the bot
+		-- kept spending money it no longer had.
+		local Baseline, Total = Pending[1].Before, 0
+		for _, Spend in ipairs(Pending) do
+			Total += Spend.Cost
+		end
+		if Raw <= Baseline - Total + 0.5 or Now - Pending[1].At > 5 then
+			for Index = #Pending, 1, -1 do
+				Pending[Index] = nil
+			end
 		end
 	end
-	if #Pending > 0 then
-		return 0
+	local Held = 0
+	for _, Spend in ipairs(Pending) do
+		Held += Spend.Cost
 	end
-	return Raw
+	return math.max(0, Raw - Held)
 end
 
 -- Called immediately before firing a spend: reserves the cost and starts the
 -- ActionDelay window for ALL actions (place and upgrade share this throttle).
 local function Reserve(Cost)
-	local Spend = {
+	Match.Pending[#Match.Pending + 1] = {
 		Cost = Cost,
 		Before = Account.Money() or 0,
 		At = os.clock(),
-		Failed = false,
 	}
-	Match.Pending[#Match.Pending + 1] = Spend
 	Match.LastAction = os.clock()
-	return Spend
 end
 
 -- ============================================================================
@@ -5289,25 +5273,17 @@ function Match.Rescan()
 end
 
 function Match.Scan()
-	local Missing = Match.Need or #Match.Nodes == 0
-	local TooMany = Match.Fails >= Config.RescanAfterFails
-	if not Missing and not TooMany then
+	-- scan once when nodes are missing; no retry counters
+	if not (Match.Need or #Match.Nodes == 0) then
 		return
 	end
-	local Wait = Missing and (Match.Tries < 15 and 2 or 10) or 15
-	if os.clock() - Match.LastScan < Wait then
+	if os.clock() - Match.LastScan < 2 then
 		return
 	end
 	Match.LastScan = os.clock()
-	Match.Tries += 1
-	Match.Fails = 0
 	local Ok, Count = pcall(Match.Rescan)
 	if not Ok then
 		warn("[AA Kaitun] scan error: " .. tostring(Count))
-		return
-	end
-	if Count > 0 then
-		Match.Tries = 0
 	end
 end
 
@@ -5507,41 +5483,25 @@ function Match.TryPlace(Entry)
 		return false
 	end
 	if Match.Blocked(Cf.Position) then
-		Why("blocked", "place %s: bounds/road blocks the node - %ds cooldown", Tag, Config.BlockedCooldown)
-		Match.Claim(Node, Config.BlockedCooldown)
+		Why("blocked", "place %s: bounds/road blocks the node", Tag)
 		return false
 	end
 
-	local Spend = Reserve(Cost)
+	Reserve(Cost)
 	local Before = #Match.Models()
 	local Ok, Result = Util.Call(10, InvokeServer, "spawn_unit", Entry.Uuid, Cf)
 	-- spawn_unit answers nil on SUCCESS (the model appearing is the proof).
-	-- String replies are server error messages, not successes.
-	local Accepted = Ok and Result ~= false and type(Result) ~= "string"
-	if not Accepted then
-		Spend.Failed = true
-		if Ok then
-			NoteSpendReject(Result)
-		end
-		Why("reject:place:" .. Entry.UnitId, "place %s: server rejected (ok=%s, result=%s) - %ds cooldown",
-			Tag, tostring(Ok), tostring(Result), Config.RejectCooldown)
-		Match.Claim(Node, Config.RejectCooldown)
+	-- A rejection is logged and the tick ends; the next tick re-reads live state.
+	if not Ok or Result == false then
+		Why("reject:place:" .. Entry.UnitId, "place %s: server rejected (ok=%s, result=%s)",
+			Tag, tostring(Ok), tostring(Result))
 		return false
 	end
 
-	local Deadline = os.clock() + SPEND_CONFIRM_TIMEOUT
-	local Spawned = false
+	local Deadline = os.clock() + 1
 	repeat
 		task.wait(0.1)
-		Spawned = #Match.Models() > Before
-	until Spawned or os.clock() >= Deadline
-	if not Spawned and (Account.Money() or 0) > Spend.Before - Cost + 0.5 then
-		Spend.Failed = true
-		Why("reject:place:" .. Entry.UnitId, "place %s: no model or balance drop confirmed - %ds cooldown",
-			Tag, Config.RejectCooldown)
-		Match.Claim(Node, Config.RejectCooldown)
-		return false
-	end
+	until #Match.Models() > Before or os.clock() >= Deadline
 	Match.Claim(Node, Config.ClaimSeconds)
 	if Landing then
 		Match.Claim(Landing, Config.ClaimSeconds)
@@ -5669,32 +5629,16 @@ function Match.UpgradeTick()
 	Why("upchoose", "upgrade target %s | lvl %d -> %d | cost %d | money %d | pos @%s",
 		Tag, ChosenLevel, ChosenLevel + 1, ChosenCost, Money,
 		Chosen.Pos and string.format("%.1f,%.1f", Chosen.Pos.X, Chosen.Pos.Z) or "?")
-	local Spend = Reserve(ChosenCost)
+	Reserve(ChosenCost)
 	local Ok, Result = pcall(function()
 		return InvokeServer("upgrade_unit_ingame", Chosen.Model)
 	end)
-	-- String replies are server error messages, not successes.
-	local Accepted = Ok and Result ~= false and type(Result) ~= "string"
-	local Confirmed = false
-	if Accepted then
-		local Deadline = os.clock() + SPEND_CONFIRM_TIMEOUT
-		repeat
-			task.wait(0.1)
-			local LiveLevel = tonumber(StatValue(Chosen.Model, "upgrade"))
-			Confirmed = (LiveLevel and LiveLevel > ChosenLevel)
-				or (Account.Money() or 0) <= Spend.Before - ChosenCost + 0.5
-		until Confirmed or os.clock() >= Deadline
-	end
-	if Accepted and Confirmed then
+	if Ok and Result ~= false then
 		LogT("Upgrade", "%s %d -> %d | cost %d | money %d -> %d | model %s",
 			Tag, ChosenLevel, ChosenLevel + 1, ChosenCost, Money, Match.Money(), Chosen.Model.Name)
 		return 1
 	end
-	Spend.Failed = true
-	if Ok then
-		NoteSpendReject(Result)
-	end
-	Why("reject:up", "upgrade %s: server rejected or did not confirm (ok=%s, result=%s)",
+	Why("reject:up", "upgrade %s: server rejected (ok=%s, result=%s)",
 		Tag, tostring(Ok), tostring(Result))
 	return 0
 end
@@ -5709,12 +5653,9 @@ function Match.Reset(Reason)
 	Match.Rank = {}
 	Match.Cache = setmetatable({}, { __mode = "k" })
 	Match.Need = true
-	Match.Tries = 0
 	Match.LastScan = -100
-	Match.Fails = 0
 	Match.Pending = {}
 	Match.LastAction = 0
-	Match.BrokeUntil = 0
 	LastWhy = {}
 	LogT("Scan", "new map (%s) - state reset", tostring(Reason))
 end
@@ -5731,7 +5672,7 @@ function Match.Tick()
 
 	Match.Scan()
 	if #Match.Nodes == 0 then
-		Why("scan", "tick: no placement nodes yet (scan tries %d) - waiting", Match.Tries)
+		Why("scan", "tick: no placement nodes yet - waiting for scan")
 		return
 	end
 	Match.RefreshOccupied()
