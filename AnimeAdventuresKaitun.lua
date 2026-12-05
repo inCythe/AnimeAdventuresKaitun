@@ -4619,11 +4619,17 @@ end
 -- wait until the lobby has actually finished loading before doing anything
 function Lobby.WaitReady()
 	Log("waiting for the lobby to load")
+	-- 1) wait for the session / profile to replicate
 	if not Account.WaitSession(60) then
-		return false
+		LogT("Lobby", "stuck loading: session never replicated")
+		return false, "session"
 	end
-	Account.WaitCollection(30)
-
+	-- 2) wait for the owned unit collection
+	if not Account.WaitCollection(30) then
+		LogT("Lobby", "stuck loading: collection never replicated")
+		return false, "collection"
+	end
+	-- 3) wait for _LOBBIES and the lobby template list to appear
 	local Deadline = os.clock() + 30
 	while os.clock() < Deadline do
 		if workspace:FindFirstChild("_LOBBIES")
@@ -4634,10 +4640,17 @@ function Lobby.WaitReady()
 		end
 		task.wait(0.5)
 	end
+	if not workspace:FindFirstChild("_LOBBIES")
+		or not LobbyServiceClient
+		or type(LobbyServiceClient.more_lobby_params) ~= "table"
+		or next(LobbyServiceClient.more_lobby_params) == nil then
+		LogT("Lobby", "stuck loading: _LOBBIES / lobby templates never appeared")
+		return false, "lobbies"
+	end
 	-- let the game finish spawning lobby parts and GUIs
 	task.wait(5)
 	LogT("Lobby", "ready")
-	return true
+	return true, nil
 end
 
 -- Bootstrap is retried by the planner loop until every one-time step has
@@ -4717,8 +4730,13 @@ end
 
 function Lobby.Run()
 	LogT("Lobby", "mode")
-	if not Lobby.WaitReady() then
-		warn("[AA Kaitun] lobby did not finish loading")
+	local Ok, Reason = Lobby.WaitReady()
+	if not Ok then
+		warn("[AA Kaitun] lobby stuck loading (%s) - teleporting to place %d",
+			tostring(Reason), game.PlaceId)
+		pcall(function()
+			game:GetService("TeleportService"):Teleport(game.PlaceId)
+		end)
 		return
 	end
 	-- Cobalt-generated handshake: fire as soon as the lobby is fully loaded,
@@ -4750,17 +4768,29 @@ function Lobby.Run()
 	Lobby.Claims()
 	Lobby.Bootstrap() -- compass -> summon -> equip -> sell -> traits
 
-	-- Watchdog: a story/infinite/challenge join can fail silently (lock/queue
-	-- refused, teleport never happens). If no match starts within JoinTimeout,
-	-- rejoin this place so the bot starts over on a fresh server.
+	-- Watchdog: if we've been in the lobby for JoinTimeout without ever
+	-- starting a match (stuck loading, bootstrap failing, planner idle),
+	-- teleport to this place to start over on a fresh server.
+	Lobby.EnteredAt = os.clock()
 	Lobby.LastJoinAttempt = 0
 	task.spawn(function()
 		while Loader.IsLobby do
-			if not Env.AAKaitunStop and Lobby.LastJoinAttempt > 0
-				and os.clock() - Lobby.LastJoinAttempt >= Config.JoinTimeout then
-				LogT("Lobby", "no match joined in %ds - rejoining place", Config.JoinTimeout)
-				RejoinThisPlace()
-				return
+			local Now = os.clock()
+			if not Env.AAKaitunStop then
+				-- no match started at all within the timeout
+				if Now - Lobby.EnteredAt >= Config.JoinTimeout then
+					LogT("Lobby", "stuck in lobby for %ds with no match - rejoining place",
+						Config.JoinTimeout)
+					RejoinThisPlace()
+					return
+				end
+				-- a join was attempted but never landed
+				if Lobby.LastJoinAttempt > 0
+					and Now - Lobby.LastJoinAttempt >= Config.JoinTimeout then
+					LogT("Lobby", "no match joined in %ds - rejoining place", Config.JoinTimeout)
+					RejoinThisPlace()
+					return
+				end
 			end
 			task.wait(2)
 		end
