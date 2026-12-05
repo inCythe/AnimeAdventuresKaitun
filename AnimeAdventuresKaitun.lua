@@ -1100,7 +1100,7 @@ function UI.Overlay()
 	local Content = New("CanvasGroup", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(680, 0),
+		Size = UDim2.fromOffset(640, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1,
 		GroupTransparency = 1,
@@ -1120,13 +1120,13 @@ function UI.Overlay()
 
 	-- Resize from the REAL measured size of the content and the actual viewport.
 	-- AbsoluteSize includes UIScale, so dividing by the current scale gives the
-	-- unscaled size. Both width AND height are checked, and there is no high
-	-- minimum scale - a small phone can shrink the panel as far as it needs to.
-	-- 52px is kept clear at the top and bottom so the top-center toggle never
-	-- covers the header.
+	-- unscaled size. Both width AND height are checked, and the panel is allowed
+	-- to grow up to 1.8x on big screens while still shrinking on small ones.
+	-- 44px is kept clear at the top and bottom so the top-center toggle never
+	-- covers the header; side margins stay minimal to leave more width.
 	local Scale = New("UIScale", { Scale = 1 }, Content)
-	local TOP_MARGIN = 52
-	local SIDE_MARGIN = 16
+	local TOP_MARGIN = 44
+	local SIDE_MARGIN = 8
 	local function Rescale()
 		local View = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
 		local Current = math.max(Scale.Scale, 0.01)
@@ -1134,7 +1134,7 @@ function UI.Overlay()
 		local NaturalY = math.max(Content.AbsoluteSize.Y / Current, 1)
 		local AvailableX = math.max(View.X - SIDE_MARGIN * 2, 1)
 		local AvailableY = math.max(View.Y - TOP_MARGIN * 2, 1)
-		local Target = math.clamp(math.min(AvailableX / NaturalX, AvailableY / NaturalY), 0.1, 1.3)
+		local Target = math.clamp(math.min(AvailableX / NaturalX, AvailableY / NaturalY), 0.1, 1.8)
 		if math.abs(Target - Current) > 0.005 then
 			Scale.Scale = Target
 		end
@@ -1199,7 +1199,7 @@ function UI.Overlay()
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		VerticalAlignment = Enum.VerticalAlignment.Center,
 	}, Pill)
-	New("UISizeConstraint", { MaxSize = Vector2.new(632, 34) }, Pill)
+	New("UISizeConstraint", { MaxSize = Vector2.new(560, 34) }, Pill)
 	local Dot = New("Frame", {
 		LayoutOrder = 1,
 		Size = UDim2.fromOffset(10, 10),
