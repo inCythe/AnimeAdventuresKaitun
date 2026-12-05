@@ -1095,10 +1095,9 @@ function UI.Overlay()
 	}, Glow)
 
 	-- content ------------------------------------------------------------------
-	-- The panel adapts its SHAPE to the device: narrow/portrait screens get one
-	-- column, normal screens two, wide screens three. That way the natural
-	-- aspect ratio tracks the screen and the scaled panel fills it tightly,
-	-- instead of leaving big empty bands on one axis.
+	-- The panel adapts its WIDTH to the device and the code chips collapse to
+	-- one column on a narrow phone screen. The Account cards always stay in
+	-- two columns, matching the original layout.
 	local Content = New("CanvasGroup", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -1137,13 +1136,15 @@ function UI.Overlay()
 	local function Rescale()
 		local View = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
 		local Aspect = View.X / math.max(View.Y, 1)
-		local Width, Cols, CodeCols
+		-- The Account cards always stay in 2 columns; only the code chips
+		-- collapse to 1 on a narrow phone screen.
+		local Width, CodeCols
 		if Aspect < 0.8 then
-			Width, Cols, CodeCols = 420, 1, 1 -- phone portrait
+			Width, CodeCols = 420, 1 -- phone portrait
 		elseif Aspect < 1.35 then
-			Width, Cols, CodeCols = 640, 2, 3 -- tablet / standard
+			Width, CodeCols = 640, 3 -- tablet / standard
 		else
-			Width, Cols, CodeCols = 880, 3, 3 -- desktop / landscape
+			Width, CodeCols = 880, 3 -- desktop / landscape
 		end
 		if Content.Size.X.Offset ~= Width then
 			Content.Size = UDim2.fromOffset(Width, 0)
@@ -1172,7 +1173,7 @@ function UI.Overlay()
 				Grid.CellPadding = Padding
 			end
 		end
-		SetGrid(StatsGrid, Cols, 52, 8, 8)
+		SetGrid(StatsGrid, 2, 52, 8, 8)
 		SetGrid(CodesGrid, CodeCols, 30, 6, 6)
 		local Current = math.max(Scale.Scale, 0.01)
 		local NaturalX = math.max(Content.AbsoluteSize.X / Current, 1)
