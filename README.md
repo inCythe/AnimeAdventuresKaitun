@@ -7,16 +7,14 @@ Paste into your executor / autoexec:
 ```lua
 getgenv().Kaitun = {
 	TargetLevel = 50,
-	CompassUnit = "Shadow Sorcerer (Incident)", -- display name or id
+	CompassUnit = "Elyssia", -- display name or id; punctuation/case ignored
 	Team = { "Bulby", "Windsong", "C.E.O.", "Hammergirl" },
 	RollAtGems = 20000,
 	SaveGems = 0,
 	Challenges = true,
-	ChallengesOnlyAfterCompass = true,
+	ChallengesOnlyAfterCompass = false,
 	AutoTrait = true,
 	TraitKeep = { "unique" },
-	Webhook = "https://discord.com/api/webhooks/...", -- optional trait result pings
-	WebhookPing = "123456789012345678", -- optional Discord user id to mention
 }
 
 loadstring(game:HttpGet("https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/loader.lua"))()
@@ -24,23 +22,18 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/inCythe/AnimeAdventur
 
 The loader pulls the script from GitHub on every run and after every teleport. No local executor script copy is used.
 
-## Standalone auto-placer (local only)
-
-`auto_placev2.lua` is a separate, standalone auto-place script kept only in this local workspace — it is **not published** to this repo. Paste it into your executor **while in a match** — it does not need the Kaitun script and writes no config/state files. It reads the placement tunables from `getgenv().Kaitun` and stops with `getgenv().AutoPlaceV2Stop = true`.
-
-It handles lane scanning, node selection, placing combat units then farms, spawn-cap discovery, and upgrades. The main Kaitun script keeps its own placement code; the two are independent.
-
 ## Config persistence
 
-Only the `getgenv().Kaitun` table is ever written to disk — nothing else (no state/ledger files). It is saved as:
+Only the `getgenv().Kaitun` table is written to disk — saved as:
 
 ```
 AAKaitun_<Username>.json
 ```
 
-- On start, the **live `getgenv().Kaitun` wins**. If it is missing (e.g. getgenv was wiped on teleport), the script reads the JSON file and restores it into `getgenv().Kaitun`.
-- Any later change to `getgenv().Kaitun` is written back to that file (checked every 15s in both lobby and match loops).
-- The teleport stub also reads that file first, so a config value like `Shadow Sorcerer (Incident)` never falls back to the built-in script default.
+- On start, the **live `getgenv().Kaitun` wins** and is force-written to the file, so a stale JSON can never override a freshly-set autoexec config.
+- The saved `RedeemedCodes` ledger is merged back into the live config before that write, so social-gated codes stay redeemed across re-executes and getgenv wipes.
+- Any later `getgenv().Kaitun` change is synced to the file (poll every 3s, plus in the lobby/match loops).
+- Launching a second copy hands its config to the running one through the file + a marker stamp, then exits.
 
 ## Full config (getgenv().Kaitun)
 
@@ -50,30 +43,29 @@ Every field is optional. Values below are the script defaults.
 getgenv().Kaitun = {
 	-- progression / planner -------------------------------------------------
 	TargetLevel = 50,          -- story loop below this, act 6 clear then Infinite
-	StoryAct = 1,              -- act of the first story world used for the loop
+	StoryAct = 1,
 	SkipStory = true,          -- skip acts 1-5 and full-clear act 6 before Infinite
-	SkipWorld = nil,           -- world to skip; nil = first story world
-	SkipAct = nil,             -- act to clear; nil = last act (act 6)
-	LoseWave = 6,              -- vote lose at this wave (0 = disabled)
-	NormalChallengeLevel = 15, -- level gate for the normal challenge
-	DailyChallengeLevel = 25,  -- level gate for the daily challenge
-	Challenges = true,         -- join challenges when available
+	SkipWorld = nil,           -- nil = first story world
+	SkipAct = nil,             -- nil = last act (act 6)
+	LoseWave = 6,              -- vote lose at this wave in loop modes (0 = off)
+	NormalChallengeLevel = 15,
+	DailyChallengeLevel = 25,
+	Challenges = true,
 	ChallengesOnlyAfterCompass = false, -- once the compass unit is owned, skip
-	                                    -- story/infinite; challenges still run
-	DoInfinite = true,         -- allow Infinite after TargetLevel
+	                                    -- story/act 6/Infinite; challenges still run
+	DoInfinite = true,
 
 	-- compass / summoning / hunting -----------------------------------------
-	CompassUnit = "Elyssia",   -- display name or id; punctuation/case ignored
-	CompassId = "celestial_compass_u21",
+	CompassUnit = "elyssia",   -- display name or id; punctuation/case ignored
 	Summon = true,             -- one 10x summon while under 6 owned units
 	SummonBanner = "EventClover",
 	RollAtGems = 20000,        -- start hunting at this gem count
 	HuntAtMinute = nil,        -- default hunt window is minute 01-50
 	HuntAtMinute2 = nil,       -- setting any of these overrides the window
-	HuntAtMinute3 = nil,       -- with those exact minutes
+	HuntAtMinute3 = nil,
 	HuntAtMinute4 = nil,
 	SaveGems = 0,              -- never roll below this many gems
-	MaxHuntRolls = 400,        -- safety limit per hunting session
+	MaxHuntRolls = 400,
 
 	-- team / inventory -------------------------------------------------------
 	Team = nil,                -- e.g. { "Bulby", "Windsong", "C.E.O." }
@@ -88,23 +80,22 @@ getgenv().Kaitun = {
 		{ "CELESTIALCOMPASSU21" }, { "AACOMEBACK", 10 },
 		{ "DUNGEONS" }, { "UPDATESOON5189" },
 		{ "APRILFOOLS", 20 }, { "MILLIONFAVES", 20 },
-		{ "2BILLIONAA", 50 },
+		{ "2BILLIONAA", 50 }, { "NIGHTMAREARENA", 20 },
+		{ "SORRY4SHUTDOWN", 20 },
 	},
 	Claims = true,             -- daily / missions / levels / quests / battlepass
-	AcceptMissions = true,     -- accept untaken board missions
-	StatsOverlay = true,       -- small lobby card + match black-screen panel
+	AcceptMissions = true,
+	StatsOverlay = true,       -- full black-screen stats panel in lobby AND matches
 	FpsBoost = true,           -- FPS optimizer inside matches
-	SkipCutscenes = true,      -- stub summon/reward/hatch cinematics
+	SkipCutscenes = true,
 
 	-- trait reroll -----------------------------------------------------------
-	AutoTrait = true,          -- start once the compass unit is owned
-	TraitKeep = { "unique" },  -- Unique is always kept; add e.g. "reaper"
+	AutoTrait = true,          -- rolls wait until the daily challenge is cleared
+	TraitKeep = { "unique" },  -- Unique is always kept; add e.g. "celestial"
 	TraitSources = { "token", "star_remnant", "star_remnant_limited" },
 	TraitMinResources = 0,
 	TraitRollDelay = 0.25,
 	TraitChangeTimeout = 5,
-	Webhook = nil,             -- Discord webhook for trait results
-	WebhookPing = nil,         -- Discord user id added as <@id> mention
 
 	-- match placement --------------------------------------------------------
 	Percent = 5,               -- scan centre as % along the enemy path
@@ -114,9 +105,8 @@ getgenv().Kaitun = {
 	DefaultRange = 8, RangeSafety = 0.8,
 	MaxPlaceRadius = 28, MaxFarmPlaceRadius = 45,
 	MinCombatFirst = 2, FarmQuota = 3, PlaceUntilFull = true,
-	ClaimSeconds = 3, RejectCooldown = 10, BlockedCooldown = 20,
-	RescanAfterFails = 3,
-	UpgradesPerTick = 3, ActionDelay = 0.5,
+	ClaimSeconds = 3,
+	ActionDelay = 0.5,
 
 	-- votes / matchmaking ----------------------------------------------------
 	VoteStart = true, VoteSkip = true,
@@ -125,39 +115,23 @@ getgenv().Kaitun = {
 }
 ```
 
-Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `HuntAtMinute`, `HuntAtMinute2`, `HuntAtMinute3`, `HuntAtMinute4`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`, `Webhook`, `WebhookPing`. Everything else above is reference only — the script uses its own default.
+Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `HuntAtMinute`, `HuntAtMinute2`, `HuntAtMinute3`, `HuntAtMinute4`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`. `Webhook` / `WebhookPing` are no longer used — webhook reporting has been removed. Everything else above is reference only — the script uses its own default.
 
 ## Phases
 
-- **Bootstrap (every lobby visit, in order):** join group / favorite + redeem the compass code when needed → spend the compass pick → one 10x summon **only while fewer than 6 units are owned** → equip the full team → auto sell spares → roll compass traits. The planner does not run any story/challenge until these finish, so a slow GUI or code redemption can no longer cause the first summon to be deferred to a later visit.
-- **Compass:** the configured `CompassUnit` always wins over the script default and over an older profile pick. If the profile pick differs, the pick remote is re-fired and verified against the profile. The compass is considered done when the unit is owned or the profile holds that pick; the item alone is only "pending".
-- **Planner:** hunt only inside the minute `01-50` (`:51-:00` is blocked) when gems reach `RollAtGems` and the compass unit is missing — while hunting it joins nothing else → **daily challenge first**, then normal challenge → story loop below `TargetLevel`. Challenges are only queued while their current uuid is still pending, checked against both the saved ledger and the game profile's `last_completed_*_challenge_uuid`. At/above `TargetLevel`: use the world skip to jump to act 6, full-clear it, leave to lobby, then join Infinite. With `ChallengesOnlyAfterCompass`, once the compass unit is owned it stops story/act 6/Infinite and only takes challenges/dailies.
-- **Matchmaking:** challenge queues leave after 5 minutes with no match, wait 20 seconds, then requeue the same pending challenge. Vote-start is spammed every 0.1s while the real vote popup is visible (guarded by `VotingFinished`).
-- **Match:** vote start, scan the lane once, place combat units then farms, upgrade by priority, auto-skip waves, vote lose at `LoseWave` in loop modes. A match that never actually starts (stuck loading) is left after 5 minutes and re-queued from the lobby. At the end: replay the loop, or leave to lobby when a challenge is due / target level reached / hunt due.
-- **Traits:** once the compass unit is owned, spend tokens → star remnants → limited remnants until Unique (or another kept trait) lands or resources run out. The stats card shows a green `Yes` for Unique, otherwise the account's total trait reroll count in red. With `Webhook` set, a Discord message reports the unit and whether Unique landed (including the "rolled out, no Unique" case).
+- **Bootstrap (every lobby visit, in order):** join group / favorite + redeem the compass code when needed → spend the compass pick → one 10x summon **only while fewer than 6 units are owned** → equip the full team → auto sell spares → roll compass traits **only after the daily challenge is cleared**. The planner does not run story/challenges until these finish.
+- **Compass:** the configured `CompassUnit` always wins over the script default and over an older profile pick. The compass is considered done when the unit is owned or the profile holds that pick; the item alone is only "pending".
+- **Planner:** hunt only inside minute `01-50` when gems reach `RollAtGems` and the compass unit is missing → **daily challenge first**, then normal challenge → story loop below `TargetLevel`. Challenges are queued only while their current uuid is still pending. At/above `TargetLevel`: world-skip to act 6, full-clear it, leave, then join Infinite. With `ChallengesOnlyAfterCompass`, once the compass unit is owned it stops story/act 6/Infinite and only takes challenges/dailies.
+- **Match:** vote start, scan the lane once, place combat units then farms, upgrade by priority, auto-skip waves, vote lose at `LoseWave` in loop modes. Placement/upgrade fire **once per tick from live state** — no retry cooldowns. At the end: replay the loop, or leave when a challenge is due / target level reached / hunt due.
+- **Costs:** both spawn and upgrade prices are multiplied by `workspace._DATA.GameModifiers.player_cost_scale` (the live High Cost challenge modifier), so affordability checks use the real price.
+- **Traits:** once the compass unit is owned **and no daily challenge is pending**, spend tokens → star remnants → limited remnants until Unique (or another kept trait) lands or resources run out. The stats card shows a green `Yes` for Unique, otherwise the account's total trait reroll count in red. Already-redeemed social codes are saved in the config's `RedeemedCodes` table; normal codes are checked against the game profile's `redeemed_codes`.
 - **Auto sell:** sells spare level-1 units; keeps locked, equipped, level > 1, Mythic/Secret, and one copy of each configured Team/Compass unit.
 
 ## Stats screen
 
-Card order: **Compass** (picked unit name, auto-scaled to fit) → **Unique** → Gems → Reroll Tokens → Star Remnants → Limited Remnants.
+Full black-screen dashboard in **both lobby and matches**, with a small toggle button at the **top-center** of the screen.
 
-## Discord webhook format
-
-Set `Webhook` to a Discord webhook URL. `WebhookPing` is optional — a Discord user id (the numeric ID, not a username). The mention is added **only when the result is `GOT UNIQUE`**; `NO UNIQUE` messages never ping.
-
-The payload is a Discord **embed** styled like the in-game stats panel:
-
-- **Title:** `**GOT UNIQUE**` (bold, main highlight) on Unique, `NO UNIQUE` otherwise
-- **Author:** `Anime Adventures`
-- **Color:** green on Unique, red on no-Unique
-- **Thumbnail:** Roblox Celestial Compass icon (converted from its `rbxassetid` to a Roblox asset-thumbnail URL). On Unique, an extra image shows the Roblox Unique icon.
-- **User:** `RobloxName` — the `<@DiscordUserId> ` mention is sent in the message content only, and only on Unique.
-- **Level:** `Lv <level> · <xp> XP`
-- **Player Stats:** 💎 gems, 🪙 gold, 🔮 trait reroll tokens, ⭐ star remnants, ✨ limited remnants
-- **Trait Result:** unit name and rolls spent
-- **Footer:** `AA Kaitun · <date/time>`
-
-It fires once per unit/result — both when Unique (or another kept trait) lands and when all reroll sources were exhausted without Unique.
+Card order: **Compass** (picked unit name, auto-scaled) → **Unique** → Gems → Reroll Tokens → Star Remnants → Limited Remnants.
 
 ## Runtime helpers
 
