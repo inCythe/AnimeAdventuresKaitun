@@ -1095,8 +1095,10 @@ function UI.Overlay()
 	}, Glow)
 
 	-- content ------------------------------------------------------------------
-	-- Compact base size: everything stays readable on a large screen, and the
-	-- dynamic scaler below shrinks the whole column further on smaller ones.
+	-- The panel adapts its SHAPE to the device: narrow/portrait screens get one
+	-- column, normal screens two, wide screens three. That way the natural
+	-- aspect ratio tracks the screen and the scaled panel fills it tightly,
+	-- instead of leaving big empty bands on one axis.
 	local Content = New("CanvasGroup", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -1112,29 +1114,72 @@ function UI.Overlay()
 	}, Content)
 	-- room for the outlines: a CanvasGroup clips anything outside its bounds
 	New("UIPadding", {
-		PaddingLeft = UDim.new(0, 16),
-		PaddingRight = UDim.new(0, 16),
+		PaddingLeft = UDim.new(0, 12),
+		PaddingRight = UDim.new(0, 12),
 		PaddingTop = UDim.new(0, 10),
 		PaddingBottom = UDim.new(0, 10),
 	}, Content)
 
-	-- Resize from the REAL measured size of the content and the actual viewport.
-	-- AbsoluteSize includes UIScale, so dividing by the current scale gives the
-	-- unscaled size. Both width AND height are checked, and the panel is allowed
-	-- to grow up to 1.8x on big screens while still shrinking on small ones.
-	-- 44px is kept clear at the top and bottom so the top-center toggle never
-	-- covers the header; side margins stay minimal to leave more width.
-	local Scale = New("UIScale", { Scale = 1 }, Content)
+	-- forward references: the grids and pill constraint are built below
+	local StatsGrid, CodesGrid, PillMax
+
+	-- Keep the top-center switch clear (it ends at y=42), but use almost the
+	-- whole screen everywhere else. The content is nudged down by half the
+	-- difference between the top and bottom margins.
 	local TOP_MARGIN = 44
-	local SIDE_MARGIN = 8
+	local BOTTOM_MARGIN = 6
+	local SIDE_MARGIN = 6
+	Content.Position = UDim2.new(0.5, 0, 0.5, (TOP_MARGIN - BOTTOM_MARGIN) / 2)
+
+	-- AbsoluteSize includes UIScale, so dividing by the current scale gives the
+	-- true unscaled size. Both axes are checked and the panel can grow up to 2x.
+	local Scale = New("UIScale", { Scale = 1 }, Content)
 	local function Rescale()
 		local View = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
+		local Aspect = View.X / math.max(View.Y, 1)
+		local Width, Cols, CodeCols
+		if Aspect < 0.8 then
+			Width, Cols, CodeCols = 420, 1, 1 -- phone portrait
+		elseif Aspect < 1.35 then
+			Width, Cols, CodeCols = 640, 2, 3 -- tablet / standard
+		else
+			Width, Cols, CodeCols = 880, 3, 3 -- desktop / landscape
+		end
+		if Content.Size.X.Offset ~= Width then
+			Content.Size = UDim2.fromOffset(Width, 0)
+		end
+		if PillMax then
+			PillMax.MaxSize = Vector2.new(Width - 80, 34)
+		end
+		local function SetGrid(Grid, Columns, CellHeight, GapX, GapY)
+			if not Grid then
+				return
+			end
+			local Fill = Columns == 1 and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal
+			local Fraction = 1 / Columns
+			local Inset = Columns == 1 and 0 or -4
+			if Grid.FillDirection ~= Fill then
+				Grid.FillDirection = Fill
+			end
+			local Size = UDim2.new(Fraction, Inset, 0, CellHeight)
+			if Grid.CellSize ~= Size then
+				Grid.CellSize = Size
+			end
+			local Padding = Columns == 1
+				and UDim2.fromOffset(0, GapY)
+				or UDim2.fromOffset(GapX, GapY)
+			if Grid.CellPadding ~= Padding then
+				Grid.CellPadding = Padding
+			end
+		end
+		SetGrid(StatsGrid, Cols, 52, 8, 8)
+		SetGrid(CodesGrid, CodeCols, 30, 6, 6)
 		local Current = math.max(Scale.Scale, 0.01)
 		local NaturalX = math.max(Content.AbsoluteSize.X / Current, 1)
 		local NaturalY = math.max(Content.AbsoluteSize.Y / Current, 1)
 		local AvailableX = math.max(View.X - SIDE_MARGIN * 2, 1)
-		local AvailableY = math.max(View.Y - TOP_MARGIN * 2, 1)
-		local Target = math.clamp(math.min(AvailableX / NaturalX, AvailableY / NaturalY), 0.1, 1.8)
+		local AvailableY = math.max(View.Y - TOP_MARGIN - BOTTOM_MARGIN, 1)
+		local Target = math.clamp(math.min(AvailableX / NaturalX, AvailableY / NaturalY), 0.1, 2)
 		if math.abs(Target - Current) > 0.005 then
 			Scale.Scale = Target
 		end
@@ -1199,7 +1244,7 @@ function UI.Overlay()
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		VerticalAlignment = Enum.VerticalAlignment.Center,
 	}, Pill)
-	New("UISizeConstraint", { MaxSize = Vector2.new(560, 34) }, Pill)
+	PillMax = New("UISizeConstraint", { MaxSize = Vector2.new(560, 34) }, Pill)
 	local Dot = New("Frame", {
 		LayoutOrder = 1,
 		Size = UDim2.fromOffset(10, 10),
@@ -1280,7 +1325,7 @@ function UI.Overlay()
 
 	-- stats: two even columns, cells are half the width minus half the gap
 	local StatsBody = Section(3, "Account")
-	New("UIGridLayout", {
+	StatsGrid = New("UIGridLayout", {
 		CellSize = UDim2.new(0.5, -4, 0, 52),
 		CellPadding = UDim2.fromOffset(8, 8),
 		SortOrder = Enum.SortOrder.LayoutOrder,
@@ -1580,9 +1625,9 @@ function UI.Overlay()
 		if #Entries > 0 then
 			local Body, Right = Section(5, "Redeemed codes")
 			CodeCountLabel = Right
-			New("UIGridLayout", {
-				CellSize = UDim2.new(0.5, -4, 0, 30),
-				CellPadding = UDim2.fromOffset(8, 6),
+			CodesGrid = New("UIGridLayout", {
+				CellSize = UDim2.new(1 / 3, -4, 0, 30),
+				CellPadding = UDim2.fromOffset(6, 6),
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				FillDirection = Enum.FillDirection.Horizontal,
 				HorizontalAlignment = Enum.HorizontalAlignment.Left,
