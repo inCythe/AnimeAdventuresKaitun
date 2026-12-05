@@ -3899,23 +3899,21 @@ function Lobby.EquipTeam()
 		end
 	end
 
-	-- The compass unit is the whole point of the hunt + trait rolls, so it
-	-- always gets a slot once owned. A freshly hatched level-1 unit never
-	-- reaches the top-6 DPS ranking below, which is why it was left out.
+	-- 1) compass unit first (slot 1) if owned
 	local Compass = Account.CompassUnit()
 	if Compass and Account.HasUnit(Compass) then
 		Add(Compass)
 	end
 
-	-- configured team next, in order
+	-- 2) configured Team units next, in order (only if owned); these take
+	--    priority over best units for their slots
 	if type(Config.Team) == "table" then
 		for _, Id in ipairs(Config.Team) do
 			Add(Id)
 		end
 	end
 
-	-- count all owned farms so every one gets a reserved slot at the end.
-	-- without this, six combat units fill every slot and no farm is equipped.
+	-- count all owned farms so every one gets a reserved slot at the end
 	local OwnedFarms = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
 		if type(Unit) == "table" and type(Unit.unit_id) == "string" and IsFarm(Unit.unit_id) then
@@ -3924,6 +3922,8 @@ function Lobby.EquipTeam()
 	end
 	local ReserveFarm = math.min(#OwnedFarms, math.max(0, Slots - #Want))
 
+	-- 3) fill remaining non-farm slots with best units (left to right)
+	local MaxCombat = Slots - ReserveFarm
 	local Ranked = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
 		if type(Unit) == "table" and type(Unit.unit_id) == "string" and not Used[Unit.unit_id] and not IsFarm(Unit.unit_id) then
@@ -3933,7 +3933,6 @@ function Lobby.EquipTeam()
 	table.sort(Ranked, function(A, B)
 		return A.Score > B.Score
 	end)
-	local MaxCombat = Slots - ReserveFarm
 	for _, Entry in ipairs(Ranked) do
 		if #Want >= MaxCombat then
 			break
@@ -3941,7 +3940,7 @@ function Lobby.EquipTeam()
 		Add(Entry.Id)
 	end
 
-	-- farms fill the remaining slots (right side), best farm first
+	-- 4) farms fill the remaining slots (right side), best farm first
 	local FarmRanked = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
 		if type(Unit) == "table" and type(Unit.unit_id) == "string" and not Used[Unit.unit_id] and IsFarm(Unit.unit_id) then
@@ -3958,9 +3957,7 @@ function Lobby.EquipTeam()
 		Add(Entry.Id)
 	end
 
-	-- Slot order left-to-right: compass unit first, then the best combat units,
-	-- then the farm units at the end (right side). The Order tie-break keeps the
-	-- insertion sequence stable.
+	-- Slot order left-to-right: compass, then Team/best units, then farms.
 	table.sort(Want, function(A, B)
 		if A.Farm ~= B.Farm then
 			return not A.Farm
@@ -6199,6 +6196,17 @@ function Match.Decide()
 	if Kind == "story" and Account.Level() >= Config.TargetLevel then
 		LogT("End", "target level reached -> leave")
 		return "leave"
+	end
+	-- if a challenge is pending and joinable, leave to queue it. This catches
+	-- challenges that were already available before the match started and
+	-- don't line up with a reset boundary.
+	if ChallengesEnabled() then
+		local Level = Account.Level()
+		local Def, Uuid = PickChallenge(Level)
+		if Def then
+			LogT("End", "pending %s challenge -> leave to queue", Def.Mode)
+			return "leave"
+		end
 	end
 	-- reset minute hit during this match, or the 30-min slot changed while
 	-- playing: leave at the end instead of replaying so the lobby can queue
