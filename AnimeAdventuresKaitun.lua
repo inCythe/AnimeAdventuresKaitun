@@ -1135,14 +1135,14 @@ function UI.Overlay()
 	}, Content)
 	New("ImageLabel", {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 0),
+		Position = UDim2.new(0.5, 0, 0, 12),
 		Size = UDim2.fromOffset(124, 124),
 		BackgroundTransparency = 1,
 		Image = Icons.Logo,
 		ScaleType = Enum.ScaleType.Fit,
 	}, Header)
 	local Sub = Label(Header, {
-		Position = UDim2.fromOffset(0, 130),
+		Position = UDim2.fromOffset(0, 138),
 		Size = UDim2.new(1, 0, 0, 28),
 		Font = Enum.Font.GothamBold,
 		TextSize = 20,
@@ -1381,14 +1381,14 @@ function UI.Overlay()
 
 	-- compass unit first, Unique second, then the rest in their original order
 	local ValueCompass = AddCard(1, "Compass", Icons.Compass)
-	-- Unit names vary a lot in length. Anchor after the caption and fill the
-	-- remaining card width, scaling to fit, so small screens never clip it on
-	-- the right edge.
+	-- Give the compass value its own width AFTER the caption so long unit names
+	-- auto-scale down to fit and never run into the "Compass" label.
 	ValueCompass.AnchorPoint = Vector2.new(0, 0.5)
-	ValueCompass.Position = UDim2.new(0, 120, 0.5, 0)
-	ValueCompass.Size = UDim2.new(1, -134, 0, 26)
+	ValueCompass.Position = UDim2.new(0, 128, 0.5, 0)
+	ValueCompass.Size = UDim2.new(1, -142, 0, 26)
 	ValueCompass.TextXAlignment = Enum.TextXAlignment.Left
 	ValueCompass.TextScaled = true
+	ValueCompass.TextWraps = false
 	ValueCompass.TextTruncate = Enum.TextTruncate.None
 	local ValueUnique = AddCard(2, "Unique", "rbxassetid://106165041836099", nil, nil, true)
 	local ValueGems = AddCard(3, "Gems", Icons.Gems)
@@ -1423,30 +1423,20 @@ function UI.Overlay()
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Text = Caption,
 		})
-		local Percent = Label(Bars, {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, Y + 1),
-			Size = UDim2.new(1, -36, 0, 20),
-			Font = Enum.Font.GothamBold,
-			TextSize = 15,
-			TextXAlignment = Enum.TextXAlignment.Center,
-			Text = "",
-			ZIndex = 3,
-		})
 		-- game health-bar style: dark navy track, cyan -> blue gradient fill
 		local Track = New("Frame", {
 			Position = UDim2.new(0, 18, 0, Y + 22),
-			Size = UDim2.new(1, -36, 0, 14),
+			Size = UDim2.new(1, -36, 0, 18),
 			BackgroundColor3 = Color3.fromRGB(0, 0, 38),
 			BorderSizePixel = 0,
 		}, Bars)
-		Round(Track, 6)
+		Round(Track, 9)
 		local Fill = New("Frame", {
 			Size = UDim2.fromScale(0, 1),
 			BackgroundColor3 = Color3.new(1, 1, 1),
 			BorderSizePixel = 0,
 		}, Track)
-		Round(Fill, 6)
+		Round(Fill, 9)
 		New("UIGradient", {
 			Color = ColorSequence.new({
 				ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 170, 255)),
@@ -1454,6 +1444,15 @@ function UI.Overlay()
 			}),
 			Rotation = 90,
 		}, Fill)
+		-- progress text sits INSIDE the bar, above the fill
+		local Percent = Label(Track, {
+			Size = UDim2.fromScale(1, 1),
+			Font = Enum.Font.GothamBold,
+			TextSize = 12,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Text = "",
+			ZIndex = 3,
+		})
 		return function(Fraction, Text)
 			Percent.Text = Text
 			Fill.Size = UDim2.fromScale(math.clamp(Fraction, 0, 1), 1)
@@ -1603,19 +1602,93 @@ function UI.Overlay()
 	ToggleGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	ToggleGui.Parent = Holder
 
+	-- Codes pill on the left: green = redeemed, red = not redeemed
+	local CodesGui = Instance.new("ScreenGui")
+	CodesGui.Name = "AAKaitunCodes"
+	CodesGui.ResetOnSpawn = false
+	CodesGui.IgnoreGuiInset = true
+	CodesGui.DisplayOrder = 9999
+	CodesGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	CodesGui.Parent = Holder
+
+	local CodesPill = New("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 16, 0.5, 0),
+		Size = UDim2.fromOffset(150, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = Theme.Panel,
+		BackgroundTransparency = 0.1,
+		BorderSizePixel = 0,
+	}, CodesGui)
+	Round(CodesPill, 12)
+	New("UIStroke", { Color = Theme.Stroke, Thickness = 1, Transparency = 0.3 }, CodesPill)
+	New("UIPadding", {
+		PaddingLeft = UDim.new(0, 10),
+		PaddingRight = UDim.new(0, 10),
+		PaddingTop = UDim.new(0, 8),
+		PaddingBottom = UDim.new(0, 8),
+	}, CodesPill)
+	New("UIListLayout", {
+		Padding = UDim.new(0, 4),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, CodesPill)
+	Label(CodesPill, {
+		LayoutOrder = 1,
+		Size = UDim2.new(1, 0, 0, 18),
+		Font = Enum.Font.GothamBold,
+		TextSize = 12,
+		TextColor3 = Theme.Muted,
+		Text = "Codes",
+	})
+
+	local CodeLabels = {}
+	for Index, Entry in ipairs(Config.Codes) do
+		local Code = tostring(type(Entry) == "table" and (Entry[1] or Entry.Code) or Entry):upper()
+		if Code ~= tostring(Config.FavoriteCode):upper() then
+			local Lbl = Label(CodesPill, {
+				LayoutOrder = Index + 1,
+				Size = UDim2.new(1, 0, 0, 16),
+				Font = Enum.Font.GothamBold,
+				TextSize = 11,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Text = Code,
+			})
+			CodeLabels[#CodeLabels + 1] = { Code = Code, Label = Lbl }
+		end
+	end
+
+	local function RefreshCodes()
+		local Set = {}
+		local Raw = Account.Profile().redeemed_codes
+		if type(Raw) == "table" then
+			for Code, Value in pairs(Raw) do
+				if type(Value) == "string" then
+					Set[tostring(Value):upper()] = true
+				elseif Value then
+					Set[tostring(Code):upper()] = true
+				end
+			end
+		end
+		for _, Entry in ipairs(CodeLabels) do
+			local Done = Set[Entry.Code] == true or CodeRewarded[Entry.Code] == true
+			Entry.Label.TextColor3 = Done and Theme.Good or Theme.Bad
+		end
+	end
+	RefreshCodes()
+
 	local Toggle = New("TextButton", {
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 8),
-		Size = UDim2.fromOffset(120, 26),
+		Size = UDim2.fromOffset(180, 34),
 		BackgroundColor3 = Theme.Panel,
 		BorderSizePixel = 0,
 		AutoButtonColor = true,
 		Font = Enum.Font.GothamMedium,
-		TextSize = 11,
+		TextSize = 14,
 		TextColor3 = Theme.Text,
 		Text = "",
 	}, ToggleGui)
-	Round(Toggle, 13)
+	Round(Toggle, 17)
 	New("UIStroke", { Color = Theme.Stroke, Thickness = 1.5, Transparency = 0.1 }, Toggle)
 
 	local function ApplyBlack(Value)
@@ -1643,11 +1716,13 @@ function UI.Overlay()
 		while true do
 			if BlackOn then
 				pcall(Refresh)
+				pcall(RefreshCodes)
 			end
 			task.wait(1)
 		end
 	end)
 	pcall(Refresh)
+	pcall(RefreshCodes)
 	LogT("UI", "stats overlay on (black screen %s)", BlackOn and "on" or "off")
 end
 
@@ -3568,6 +3643,24 @@ local function IsFarm(UnitId)
 	return false
 end
 
+-- Buff/support units (e.g. Windsong, Commander) buff other units rather than
+-- dealing damage themselves. They are upgraded LAST, only once every other
+-- placed unit is fully upgraded.
+local BuffCache = {}
+local function IsBuffUnit(UnitId)
+	if BuffCache[UnitId] == nil then
+		local Def = Units[UnitId]
+		BuffCache[UnitId] = type(Def) == "table"
+			and (Def._show_as_buff_unit == true
+				or Def.buff == true or Def.buffs == true or Def.aura == true
+				or Def.support == true or Def.team_buff == true
+				or type(Def.active_attack) == "string"
+					and tostring(Def.active_attack):lower():find("buff", 1, true) ~= nil)
+			and true or false
+	end
+	return BuffCache[UnitId]
+end
+
 local function EquippedSet()
 	local Set = {}
 	for _, Uuid in pairs(Account.Collection().equipped_units or {}) do
@@ -3624,7 +3717,8 @@ function Lobby.EquipTeam()
 		Add(Entry.Id)
 	end
 
-	-- farms go to the last slots
+	-- Slot order left-to-right: compass unit first, then the best combat units,
+	-- then the farm units at the end (right side).
 	table.sort(Want, function(A, B)
 		if A.Farm ~= B.Farm then
 			return not A.Farm
@@ -5555,6 +5649,16 @@ local function OrderUpgradeCandidates(Candidates)
 			local Best = BestIndex and Pending[BestIndex]
 			local Picked = Picks[Candidate.UnitId] or 0
 			local BestPicked = Best and (Picks[Best.UnitId] or 0) or 0
+			-- non-buff units always come before buff units
+			if Best then
+				local CBuff, BBuff = IsBuffUnit(Candidate.UnitId), IsBuffUnit(Best.UnitId)
+				if CBuff ~= BBuff then
+					if not CBuff then
+						BestIndex = Index
+					end
+					continue
+				end
+			end
 			if not Best
 				or Candidate.Level < Best.Level
 				or (Candidate.Level == Best.Level and Picked < BestPicked)
@@ -5603,14 +5707,23 @@ function Match.UpgradeTick()
 	local Money = Match.Money() or 0
 	local Chosen, ChosenCost, ChosenLevel
 	for _, Entry in ipairs(OrderUpgradeCandidates(Candidates)) do
+		-- buff units are only upgraded once nothing else can be upgraded
+		if IsBuffUnit(Entry.UnitId) and Chosen and not IsBuffUnit(Chosen.UnitId) then
+			break
+		end
 		local LiveLevel = tonumber(StatValue(Entry.Model, "upgrade"))
 		if LiveLevel and Entry.Model.Parent then
 			local LiveMax = tonumber(StatValue(Entry.Model, "max_upgrade"))
 			local Cost = (not LiveMax or LiveLevel < LiveMax)
 				and NextUpgradeCost(Entry.UnitId, LiveLevel) or nil
 			if Cost and Money >= Cost then
+				if IsBuffUnit(Entry.UnitId) and Chosen then
+					break -- keep the non-buff pick
+				end
 				Chosen, ChosenCost, ChosenLevel = Entry, Cost, LiveLevel
-				break
+				if not IsBuffUnit(Entry.UnitId) then
+					break -- a non-buff unit is always the best pick
+				end
 			end
 		end
 	end
