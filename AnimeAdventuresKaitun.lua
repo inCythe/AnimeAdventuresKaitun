@@ -239,7 +239,6 @@ local Config = {
 	MaxPlaceRadius = 28,
 	MaxFarmPlaceRadius = 45,
 	MinCombatFirst = 2,           -- combat units placed before any farm
-	FarmQuota = 3,
 	PlaceUntilFull = true,        -- place while something is placeable
 	ClaimSeconds = 3,
 	ActionDelay = 0.5,
@@ -5614,9 +5613,10 @@ end
 -- No queue of skipped candidates: pick the FIRST affordable entry from the
 -- already-prioritised list, attempt it once, and let the next tick re-plan.
 function Match.PlaceTick()
-	local Counts, Combat, Farms = Match.Counts()
+	local Counts, Combat = Match.Counts()
 	local AllCounts = Match.AllCounts()
-	local FarmsAllowed = Combat >= Config.MinCombatFirst and Farms < Config.FarmQuota
+	-- no global farm cap: each farm is limited only by its own spawn_cap
+	local FarmsAllowed = Combat >= Config.MinCombatFirst
 	local Money = Match.Money() or 0
 	for _, Entry in ipairs(Match.Priority) do
 		-- global-cap units count EVERY copy on the field (other players too)

@@ -104,7 +104,7 @@ getgenv().Kaitun = {
 	FarmTerrain = "ground",
 	DefaultRange = 8, RangeSafety = 0.8,
 	MaxPlaceRadius = 28, MaxFarmPlaceRadius = 45,
-	MinCombatFirst = 2, FarmQuota = 3, PlaceUntilFull = true,
+	MinCombatFirst = 2, PlaceUntilFull = true,
 	ClaimSeconds = 3,
 	ActionDelay = 0.5,
 
