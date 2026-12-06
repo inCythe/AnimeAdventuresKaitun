@@ -60,7 +60,7 @@ getgenv().Kaitun = {
 	Summon = true,             -- one 10x summon while under 6 owned units
 	SummonBanner = "EventClover",
 	RollAtGems = 20000,        -- start hunting at this gem count
-	HuntAtMinute = nil,        -- default hunt window is minute 01-50
+	HuntAtMinute = nil,        -- hunts on :00/:15/:30/:45; otherwise 01-50
 	HuntAtMinute2 = nil,       -- setting any of these overrides the window
 	HuntAtMinute3 = nil,
 	HuntAtMinute4 = nil,
@@ -122,7 +122,8 @@ Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`
 
 - **Bootstrap (every lobby visit, in order):** join group / favorite + redeem the compass code when needed → spend the compass pick → one 10x summon **only while fewer than 6 units are owned** → equip the full team → auto sell spares → roll compass traits **only after the daily challenge is cleared**. The planner does not run story/challenges until these finish.
 - **Compass:** the configured `CompassUnit` always wins over the script default and over an older profile pick. The compass is considered done when the unit is owned or the profile holds that pick; the item alone is only "pending".
-- **Planner:** hunt only inside minute `01-50` when gems reach `RollAtGems` and the compass unit is missing → **daily challenge first**, then normal challenge → story loop below `TargetLevel`. Challenges are queued only while their current uuid is still pending. At/above `TargetLevel`: world-skip to act 6, full-clear it, leave, then join Infinite. With `ChallengesOnlyAfterCompass`, once the compass unit is owned it stops story/act 6/Infinite and only takes challenges/dailies.
+- **Planner:** hunt on the 15-minute marks (`:00`/`:15`/`:30`/`:45`) or inside minute `01-50` when gems reach `RollAtGems` and the compass unit is missing → **daily challenge first**, then normal challenge → story loop below `TargetLevel`. Challenges are queued only while their current uuid is still pending. At/above `TargetLevel`: world-skip to act 6, full-clear it, leave, then join Infinite. With `ChallengesOnlyAfterCompass`, once the compass unit is owned it stops story/act 6/Infinite and only takes challenges/dailies.
+- **Time gates:** challenges reset at `:00` and `:30` only — a match that hits those minutes (or rolls into a new 30-min slot) leaves at the end so the lobby can requeue. Hunting uses a separate gate at `:00`/`:15`/`:30`/`:45` plus the `01-50` default window; `HuntAtMinute1-4` override the minute list. All times come from `workspace:GetServerTimeNow()` with no grace window.
 - **Match:** vote start, scan the lane once, place combat units then farms, upgrade by priority, auto-skip waves, vote lose at `LoseWave` in loop modes. Placement/upgrade fire **once per tick from live state** — no retry cooldowns. At the end: replay the loop, or leave when a challenge is due / target level reached / hunt due.
 - **Costs:** both spawn and upgrade prices are multiplied by `workspace._DATA.GameModifiers.player_cost_scale` (the live High Cost challenge modifier), so affordability checks use the real price.
 - **Traits:** once the compass unit is owned **and no daily challenge is pending**, spend tokens → star remnants → limited remnants until Unique (or another kept trait) lands or resources run out. The stats card shows a green `Yes` for Unique, otherwise the account's total trait reroll count in red. The black-screen background turns green while the compass unit has Unique.
