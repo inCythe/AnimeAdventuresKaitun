@@ -188,12 +188,7 @@ local Config = {
 	Summon10Once = true,          -- one 10x roll per account (saved to disk)
 	SummonBanner = "EventClover",
 	HuntFrom = 20000,             -- go hunting when gems reach this
-	-- hunt window by default is minute 01-49 (XX:50 -> XX:00 is blocked).
-	-- setting any of these overrides the window with those exact minutes.
-	HuntAtMinute = nil,
-	HuntAtMinute2 = nil,
-	HuntAtMinute3 = nil,
-	HuntAtMinute4 = nil,
+	-- hunt window is minute 01-50 (XX:51 -> XX:00 is blocked).
 	KeepGems = 0,                 -- never roll below this
 	MaxHuntRolls = 400,
 	CompassUnit = "elyssia",      -- the celestial compass pick (nil = skip)
@@ -451,10 +446,6 @@ local function ApplyUserConfig(User)
 	end
 	if Num(User.TargetLevel) then Config.TargetLevel = math.floor(Num(User.TargetLevel)) end
 	if Num(User.RollAtGems) then Config.HuntFrom = Num(User.RollAtGems) end
-	if Num(User.HuntAtMinute) then Config.HuntAtMinute = math.floor(Num(User.HuntAtMinute)) end
-	if Num(User.HuntAtMinute2) then Config.HuntAtMinute2 = math.floor(Num(User.HuntAtMinute2)) end
-	if Num(User.HuntAtMinute3) then Config.HuntAtMinute3 = math.floor(Num(User.HuntAtMinute3)) end
-	if Num(User.HuntAtMinute4) then Config.HuntAtMinute4 = math.floor(Num(User.HuntAtMinute4)) end
 	if Num(User.SaveGems) then Config.KeepGems = Num(User.SaveGems) end
 	if User.CompassUnit ~= nil then Config.CompassUnit = tostring(User.CompassUnit):lower() end
 	if type(User.Team) == "table" then Config.Team = User.Team end
@@ -3568,13 +3559,6 @@ local function ServerMinute()
 	return math.floor(Now % 3600 / 60), math.floor(Now / 3600) % 24
 end
 
-local function HuntMinutes()
-	return {
-		tonumber(Config.HuntAtMinute), tonumber(Config.HuntAtMinute2),
-		tonumber(Config.HuntAtMinute3), tonumber(Config.HuntAtMinute4),
-	}
-end
-
 -- Challenges reset at :00 and :30 only. This decides when a running match
 -- must leave so the lobby can queue the new daily / normal challenge.
 local function ResetMinuteOk()
@@ -3583,38 +3567,15 @@ local function ResetMinuteOk()
 end
 
 -- Hunting is allowed from minute 01 through 50. The XX:51 -> XX:00 window
--- is reserved (no hunting). Config slots work as an override: if any are set,
--- only those exact minutes are used instead of the 1-50 window.
+-- is reserved (no hunting). Fixed window — no per-minute overrides.
 local function HuntTimeOk()
-	local Slots = HuntMinutes()
-	local Any = false
-	for _, Value in ipairs(Slots) do
-		if Value ~= nil then Any = true end
-	end
 	local Minute, Hour = ServerMinute()
-	if Any then
-		for _, Value in ipairs(Slots) do
-			if Value and Minute == math.floor(Value) then
-				return true
-			end
-		end
-	else
-		-- default window: minutes 1-50
-		if Minute >= 1 and Minute <= 50 then
-			return true
-		end
+	if Minute >= 1 and Minute <= 50 then
+		return true
 	end
 	if os.clock() - LastHuntTimeLog > 60 then
 		LastHuntTimeLog = os.clock()
-		local Labels = {}
-		if Any then
-			for _, Value in ipairs(Slots) do
-				if Value ~= nil then Labels[#Labels + 1] = (":%02d"):format(Value) end
-			end
-		else
-			Labels[1] = "01-50"
-		end
-		LogT("Hunt", "waiting for %s (server %02d:%02d)", table.concat(Labels, "/"), Hour, Minute)
+		LogT("Hunt", "waiting for 01-50 (server %02d:%02d)", Hour, Minute)
 	end
 	return false
 end

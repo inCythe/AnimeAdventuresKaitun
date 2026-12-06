@@ -60,10 +60,6 @@ getgenv().Kaitun = {
 	Summon = true,             -- one 10x summon while under 6 owned units
 	SummonBanner = "EventClover",
 	RollAtGems = 20000,        -- start hunting at this gem count
-	HuntAtMinute = nil,        -- default hunt window is minute 01-50
-	HuntAtMinute2 = nil,       -- setting any of these overrides the window
-	HuntAtMinute3 = nil,
-	HuntAtMinute4 = nil,
 	SaveGems = 0,              -- never roll below this many gems
 	MaxHuntRolls = 400,
 
@@ -116,14 +112,14 @@ getgenv().Kaitun = {
 }
 ```
 
-Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `HuntAtMinute`, `HuntAtMinute2`, `HuntAtMinute3`, `HuntAtMinute4`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`. `Webhook` / `WebhookPing` are no longer used — webhook reporting has been removed. `ForceCodes` and `ShowStatus` have been removed — per-code level gates always apply, and there is no separate lobby status card. Everything else above is reference only — the script uses its own default.
+Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`. `Webhook` / `WebhookPing` are no longer used — webhook reporting has been removed. `ForceCodes`, `ShowStatus`, and the `HuntAtMinute1-4` overrides have been removed — per-code level gates always apply, there is no separate lobby status card, and hunting always uses the fixed `01-50` window. Everything else above is reference only — the script uses its own default.
 
 ## Phases
 
 - **Bootstrap (every lobby visit, in order):** join group / favorite + redeem the compass code when needed → spend the compass pick → one 10x summon **only while fewer than 6 units are owned** → equip the full team → auto sell spares → roll compass traits **only after the daily challenge is cleared**. The planner does not run story/challenges until these finish.
 - **Compass:** the configured `CompassUnit` always wins over the script default and over an older profile pick. The compass is considered done when the unit is owned or the profile holds that pick; the item alone is only "pending".
 - **Planner:** hunt only inside minute `01-50` when gems reach `RollAtGems` and the compass unit is missing → **daily challenge first**, then normal challenge → story loop below `TargetLevel`. Challenges are queued only while their current uuid is still pending. At/above `TargetLevel`: world-skip to act 6, full-clear it, leave, then join Infinite. With `ChallengesOnlyAfterCompass`, once the compass unit is owned it stops story/act 6/Infinite and only takes challenges/dailies.
-- **Time gates:** challenges reset at `:00` and `:30` only — a match that hits those minutes (or rolls into a new 30-min slot) leaves at the end so the lobby can requeue. Hunting uses the `01-50` minute window; `HuntAtMinute1-4` override the minute list. All times come from `workspace:GetServerTimeNow()` with no grace window.
+- **Time gates:** challenges reset at `:00` and `:30` only — a match that hits those minutes (or rolls into a new 30-min slot) leaves at the end so the lobby can requeue. Hunting uses a fixed `01-50` minute window (no overrides). All times come from `workspace:GetServerTimeNow()` with no grace window.
 - **Match:** vote start, scan the lane once, place combat units then farms, upgrade by priority, auto-skip waves, vote lose at `LoseWave` in loop modes. Placement/upgrade fire **once per tick from live state** — no retry cooldowns. At the end: replay the loop, or leave when a challenge is due / target level reached / hunt due.
 - **Costs:** both spawn and upgrade prices are multiplied by `workspace._DATA.GameModifiers.player_cost_scale` (the live High Cost challenge modifier), so affordability checks use the real price.
 - **Traits:** once the compass unit is owned **and no daily challenge is pending**, spend tokens → star remnants → limited remnants until Unique (or another kept trait) lands or resources run out. The stats card shows a green `Yes` for Unique, otherwise the account's total trait reroll count in red. The black-screen background turns green while the compass unit has Unique.
