@@ -4388,6 +4388,16 @@ function Lobby.Plan()
 		end
 	end
 
+	-- challenges-only mode: once the compass UNIT is actually owned (the pick
+	-- alone does not count), stop joining story, act 6 and Infinite. This must
+	-- come BEFORE those branches — otherwise they join first and this is never
+	-- reached. Daily/normal challenges above still run on every lobby visit.
+	local CompassUnit = Account.CompassUnit()
+	if Config.ChallengesOnlyAfterCompass and CompassUnit
+		and Account.HasUnit(CompassUnit) then
+		return "idle"
+	end
+
 	if Level < Config.TargetLevel then
 		return Lobby.JoinStory() and "joined" or "idle"
 	end
@@ -4404,14 +4414,6 @@ function Lobby.Plan()
 		end
 	end
 
-	-- challenges-only mode: once the compass UNIT is actually owned (the pick
-	-- alone does not count), stop joining story and infinite. Daily/normal
-	-- challenges above still run on every lobby visit.
-	local CompassUnit = Account.CompassUnit()
-	if Config.ChallengesOnlyAfterCompass and CompassUnit
-		and Account.HasUnit(CompassUnit) then
-		return "idle"
-	end
 	if Config.DoInfinite then
 		return Lobby.JoinInfinite() and "joined" or "idle"
 	end
@@ -6050,6 +6052,15 @@ function Match.Decide()
 	if Kind == "story" and Account.Level() >= Config.TargetLevel then
 		LogT("End", "target level reached -> leave")
 		return "leave"
+	end
+	-- challenges-only mode: once the compass unit is owned, a story/infinite
+	-- match must not replay — leave so the lobby only queues challenges.
+	if Config.ChallengesOnlyAfterCompass then
+		local CompassUnit = Account.CompassUnit()
+		if CompassUnit and Account.HasUnit(CompassUnit) then
+			LogT("End", "challenges-only mode (compass owned) -> leave")
+			return "leave"
+		end
 	end
 	-- reset minute hit during this match, or the 30-min slot changed while
 	-- playing: leave at the end instead of replaying so the lobby can queue
