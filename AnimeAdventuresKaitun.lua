@@ -391,6 +391,10 @@ end
 -- survives re-executes, teleports and getgenv wipes.
 local CodeRewarded = {}
 
+-- Set by UI.Overlay() so Lobby.RedeemCodes() can refresh the chips immediately
+-- after a code is redeemed instead of waiting for the next 1s tick.
+local ForceUICodeRefresh = nil
+
 local function MarkCodeRewarded(Code)
 	CodeRewarded[Code] = true
 	local G = LiveGenv()
@@ -1879,6 +1883,9 @@ function UI.Overlay()
 		end
 	end
 	RefreshCodes()
+	-- expose so Lobby.RedeemCodes can refresh the chips immediately after a
+	-- code redeems instead of waiting for the overlay's next 1s tick
+	ForceUICodeRefresh = RefreshCodes
 
 	local Toggle = New("TextButton", {
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -2759,6 +2766,9 @@ function Lobby.RedeemCodes()
 							MarkCodeRewarded(Code) -- ONLY social codes go into the config
 							Now += 1
 							Log("code %s: redeemed (social, reward applied)", Code)
+							if ForceUICodeRefresh then
+								pcall(ForceUICodeRefresh)
+							end
 						else
 							Pending += 1
 							Log("code %s: social redeem gave no reward - will retry next lobby visit", Code)
@@ -2769,6 +2779,9 @@ function Lobby.RedeemCodes()
 					if WaitForRedeemed(Code, 3) then
 						Now += 1
 						Log("code %s redeemed", Code)
+						if ForceUICodeRefresh then
+							pcall(ForceUICodeRefresh)
+						end
 					else
 						Pending += 1
 						Log("code %s: %s - not confirmed in profile, will retry",
