@@ -3558,7 +3558,7 @@ function Lobby.HuntTarget()
 end
 
 -- Exact time from the server clock (no grace window). Challenges reset at
--- XX:00 and XX:30. Hunting opens on the 15-minute marks (:00/:15/:30/:45).
+-- XX:00 and XX:30. Hunting uses the 01-50 window (or configured overrides).
 local LastHuntTimeLog = 0
 local function ServerMinute()
 	local Ok, Server = pcall(function()
@@ -3582,22 +3582,9 @@ local function ResetMinuteOk()
 	return Minute == 0 or Minute == 30
 end
 
--- Hunting opens on the 15-minute marks (:00/:15/:30/:45). Separate from the
--- challenge reset gate so the two windows never get mixed up.
-local function HuntMinuteOk()
-	local Minute = ServerMinute()
-	for _, Value in ipairs({ 0, 15, 30, 45 }) do
-		if Minute == Value then
-			return true
-		end
-	end
-	return false
-end
-
--- Hunting is allowed on the 15-minute marks (:00/:15/:30/:45) and from
--- minute 01 through 50. The XX:51 -> XX:00 window is reserved otherwise.
--- Config slots work as an override: if any are set, only those exact minutes
--- (plus the 15-minute hunt marks) are used.
+-- Hunting is allowed from minute 01 through 50. The XX:51 -> XX:00 window
+-- is reserved (no hunting). Config slots work as an override: if any are set,
+-- only those exact minutes are used instead of the 1-50 window.
 local function HuntTimeOk()
 	local Slots = HuntMinutes()
 	local Any = false
@@ -3605,9 +3592,6 @@ local function HuntTimeOk()
 		if Value ~= nil then Any = true end
 	end
 	local Minute, Hour = ServerMinute()
-	if HuntMinuteOk() then
-		return true -- 15-minute hunt marks always open
-	end
 	if Any then
 		for _, Value in ipairs(Slots) do
 			if Value and Minute == math.floor(Value) then
@@ -3623,13 +3607,12 @@ local function HuntTimeOk()
 	if os.clock() - LastHuntTimeLog > 60 then
 		LastHuntTimeLog = os.clock()
 		local Labels = {}
-		Labels[1] = "00/15/30/45"
 		if Any then
 			for _, Value in ipairs(Slots) do
 				if Value ~= nil then Labels[#Labels + 1] = (":%02d"):format(Value) end
 			end
 		else
-			Labels[#Labels + 1] = "01-50"
+			Labels[1] = "01-50"
 		end
 		LogT("Hunt", "waiting for %s (server %02d:%02d)", table.concat(Labels, "/"), Hour, Minute)
 	end
