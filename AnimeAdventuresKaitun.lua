@@ -1615,8 +1615,14 @@ function UI.Overlay()
 		local Gems = Account.Gems()
 		local Up = math.floor(tick() - StartedAt)
 
-		-- header + pill (challenge countdown lives in the header time)
-		local ChallengeRemain = 1800 - (os.time() % 1800)
+		-- header + pill (challenge countdown lives in the header time).
+		-- Use the server clock so the countdown matches the actual :00/:30
+		-- challenge reset, falling back to the local clock if unavailable.
+		local OkServer, ServerNow = pcall(function()
+			return workspace:GetServerTimeNow()
+		end)
+		local Now = (OkServer and tonumber(ServerNow)) and ServerNow or os.time()
+		local ChallengeRemain = 1800 - (Now % 1800)
 		Sub.Text = ("%s   ·   %02d:%02d:%02d   ·   Challenges %02d:%02d"):format(
 			Player.Name, math.floor(Up / 3600), math.floor(Up / 60) % 60, Up % 60,
 			math.floor(ChallengeRemain / 60), math.floor(ChallengeRemain % 60))
