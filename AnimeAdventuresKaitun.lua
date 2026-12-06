@@ -40,8 +40,8 @@
 --   configured Team/Compass unit and sells the rest (batches of 50).
 --
 -- UI
---   small lobby status card; full-screen black-screen stats dashboard in
---   matches with a bottom-right ON/OFF toggle. Choice persists between servers.
+--   full-screen black-screen stats dashboard in lobby and matches with a
+--   top-center ON/OFF toggle. Choice persists between servers.
 --
 -- CONFIG: edit Config below or set getgenv().Kaitun before running. Any key
 --   you leave out keeps its Config default. Accepted getgenv keys: TargetLevel,
@@ -206,7 +206,6 @@ local Config = {
 	-- lobby chores -----------------------------------------------------------
 	-- group + favorite are retried while the social compass code is unredeemed
 	JoinGroup = true,
-	ForceCodes = false,          -- true = ignore the per-code level gates
 	GroupId = 10611639,
 	GroupName = "Gomu",
 	FavoriteCode = "CELESTIALCOMPASSU21",
@@ -250,7 +249,6 @@ local Config = {
 	-- quality of life --------------------------------------------------------
 	-- the FPS optimizer is embedded verbatim and only runs inside matches
 	SkipCutscenes = true,
-	ShowStatus = true,            -- small lobby status card
 	StatsOverlay = true,          -- black screen + full stats panel in lobby and matches
 	AutoSell = true,              -- sell spare units so the inventory never fills
 	FpsBoost = true,              -- run the embedded FPS optimizer inside matches
@@ -467,7 +465,6 @@ local function ApplyUserConfig(User)
 	if User.FpsBoost ~= nil then Config.FpsBoost = User.FpsBoost and true or false end
 	if User.StatsOverlay ~= nil then
 		Config.StatsOverlay = User.StatsOverlay and true or false
-		Config.ShowStatus = Config.StatsOverlay
 	end
 	if User.AutoSell ~= nil then
 		Config.AutoSell = User.AutoSell and true or false
@@ -837,151 +834,9 @@ end
 
 
 -- ============================================================================
--- status UI: lobby card + the original black-screen stats dashboard
+-- stats UI: full-screen black-screen stats dashboard (lobby + matches)
 -- ============================================================================
-local UI = { StatusLabel = nil, Last = "" }
-
-function UI.Set(Message)
-	if UI.StatusLabel and UI.StatusLabel.Parent then
-		UI.StatusLabel.Text = "Working - " .. tostring(Message)
-	end
-end
-function UI.Clear()
-	local Gui = PlayerGui:FindFirstChild("AAKaitunLobby")
-	if Gui then
-		Gui:Destroy()
-	end
-	UI.StatusLabel = nil
-end
-function UI.Lobby()
-	local function ResetLeft()
-		return 1800 - (os.time() % 1800)
-	end
-	local Old = PlayerGui:FindFirstChild("AAKaitunLobby")
-	if Old then
-		Old:Destroy()
-	end
-	local Tween = game:GetService("TweenService")
-
-	local Gui = Instance.new("ScreenGui")
-	Gui.Name = "AAKaitunLobby"
-	Gui.ResetOnSpawn = false
-	Gui.IgnoreGuiInset = true
-	Gui.DisplayOrder = 9999
-	Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	Gui.Parent = PlayerGui
-
-	local function New(Class, Props, Parent)
-		local Item = Instance.new(Class)
-		for Key, Value in pairs(Props) do
-			Item[Key] = Value
-		end
-		Item.Parent = Parent
-		return Item
-	end
-
-	local Card = New("Frame", {
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 16, 1, -16),
-		Size = UDim2.fromOffset(300, 92),
-		BackgroundColor3 = Color3.fromRGB(12, 15, 27),
-		BackgroundTransparency = 0.15,
-		BorderSizePixel = 0,
-	}, Gui)
-	New("UICorner", { CornerRadius = UDim.new(0, 12) }, Card)
-	New("UIStroke", { Color = Color3.fromRGB(52, 60, 100), Thickness = 1, Transparency = 0.3 }, Card)
-
-	New("TextLabel", {
-		Position = UDim2.fromOffset(14, 8),
-		Size = UDim2.new(1, -28, 0, 18),
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold,
-		TextSize = 14,
-		TextColor3 = Color3.fromRGB(245, 247, 255),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = "AA Kaitun",
-	}, Card)
-
-	local Status = New("TextLabel", {
-		Position = UDim2.fromOffset(14, 28),
-		Size = UDim2.new(1, -28, 0, 18),
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 13,
-		TextColor3 = Color3.fromRGB(110, 230, 150),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = "Working...",
-	}, Card)
-	UI.StatusLabel = Status
-
-	local Sub = New("TextLabel", {
-		Position = UDim2.fromOffset(14, 46),
-		Size = UDim2.new(1, -28, 0, 16),
-		BackgroundTransparency = 1,
-		Font = Enum.Font.Gotham,
-		TextSize = 12,
-		TextColor3 = Color3.fromRGB(150, 160, 192),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = "",
-	}, Card)
-
-	local Track = New("Frame", {
-		Position = UDim2.fromOffset(14, 68),
-		Size = UDim2.new(1, -28, 0, 8),
-		BackgroundColor3 = Color3.fromRGB(45, 45, 55),
-		BorderSizePixel = 0,
-		ClipsDescendants = true,
-	}, Card)
-	New("UICorner", { CornerRadius = UDim.new(0, 4) }, Track)
-	local Fill = New("Frame", {
-		Size = UDim2.new(0, 60, 1, 0),
-		Position = UDim2.fromOffset(-60, 0),
-		BackgroundColor3 = Color3.fromRGB(110, 150, 255),
-		BorderSizePixel = 0,
-	}, Track)
-	New("UICorner", { CornerRadius = UDim.new(0, 4) }, Fill)
-
-	-- slide the bar back and forth inside the track
-	task.spawn(function()
-		while true do
-			local TrackW = Track.AbsoluteSize.X
-			if TrackW > 0 then
-				local FillW = math.min(60, TrackW * 0.4)
-				Fill.Size = UDim2.new(0, FillW, 1, 0)
-				Tween:Create(Fill, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
-					Position = UDim2.fromOffset(TrackW - FillW, 0),
-				}):Play()
-				task.wait(1.15)
-				Tween:Create(Fill, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
-					Position = UDim2.fromOffset(0, 0),
-				}):Play()
-				task.wait(1.15)
-			else
-				task.wait(0.5)
-			end
-		end
-	end)
-
-	local function Refresh()
-		local Current = State.Current
-		local Activity = Current and Current.Kind and tostring(Current.Kind) or "planning"
-		Status.Text = "Working - " .. Activity
-		local Left = ResetLeft()
-		local Mm = math.floor(Left / 60)
-		local Ss = math.floor(Left % 60)
-		Sub.Text = ("Lv %d  -  gems %s  -  next challenges %d:%02d"):format(
-			Account.Level(), tostring(Account.Gems()), Mm, Ss)
-	end
-
-	task.spawn(function()
-		while true do
-			pcall(Refresh)
-			task.wait(1)
-		end
-	end)
-	Refresh()
-	LogT("UI", "lobby widget on")
-end
+local UI = {}
 
 
 function UI.Overlay()
@@ -2736,7 +2591,7 @@ function Lobby.RedeemCodes()
 				continue
 			end
 			local MinLevel = type(Entry) == "table" and tonumber(Entry[2]) or nil
-			if MinLevel and not Config.ForceCodes and Level < MinLevel then
+			if MinLevel and Level < MinLevel then
 				Locked = Locked + 1
 			else
 				-- First try WITHOUT the social flag. Only codes that answer
@@ -4336,7 +4191,6 @@ function Lobby.JoinAct6()
 	end
 	State.Current = { Kind = "act6", LevelId = Stage }
 	SaveState()
-	UI.Set("Clearing act 6 (" .. tostring(WorldId) .. ", act " .. tostring(Act) .. ")")
 	local Ok = JoinSolo(Stage, "Normal", Config.SkipStory and WorldId or nil)
 	if not Ok then
 		State.Current = nil
@@ -4568,13 +4422,11 @@ function Lobby.Plan()
 	if ChallengesEnabled() then
 		local Def, Uuid, Reachable = PickChallenge(Level)
 		if Def then
-			UI.Set("Joining " .. Def.Label)
 			return Lobby.JoinChallenge(Def, Uuid) and "queued" or "idle"
 		end
 	end
 
 	if Level < Config.TargetLevel then
-		UI.Set("Story loop (level " .. Level .. "/" .. Config.TargetLevel .. ")")
 		return Lobby.JoinStory() and "joined" or "idle"
 	end
 
@@ -4599,7 +4451,6 @@ function Lobby.Plan()
 		return "idle"
 	end
 	if Config.DoInfinite then
-		UI.Set("Infinite loop (level " .. Level .. ")")
 		return Lobby.JoinInfinite() and "joined" or "idle"
 	end
 	return "idle"
@@ -4769,9 +4620,6 @@ function Lobby.Run()
 	end
 	GameSettings.Ensure("Lobby") -- before the first summon so quick_summon applies
 	local LastSettings = os.clock()
-	if Config.ShowStatus then
-		UI.Lobby()
-	end
 	if Config.StatsOverlay then
 		UI.Overlay() -- full stats dashboard in the lobby too
 	end
@@ -4825,7 +4673,6 @@ function Lobby.Run()
 			task.wait(2)
 			continue
 		end
-		UI.Set(("Lv %d | %d gems | %s"):format(Account.Level(), Account.Gems(), "planning"))
 		local Ok, Result = pcall(Lobby.Plan)
 		if not Ok then
 			Log("plan error: %s", tostring(Result))
@@ -4837,7 +4684,6 @@ function Lobby.Run()
 			task.wait(5)
 		end
 	end
-	UI.Clear()
 end
 
 
@@ -6312,7 +6158,6 @@ function Match.Run()
 	if Config.StatsOverlay then
 		UI.Overlay()
 	end
-	UI.Set("Match - starting")
 
 	-- The main loop ticks at 0.4s; vote-start needs 0.1s while the popup is
 	-- visible. A dedicated voter is safe because VoteStartTick keeps the same
@@ -6396,11 +6241,6 @@ function Match.Run()
 			if not Ok and os.clock() - LastUi > 10 then
 				LastUi = os.clock()
 				warn("[AA Kaitun] match tick: " .. tostring(Err))
-			end
-			if os.clock() - LastUi > 2 then
-				LastUi = os.clock()
-				UI.Set(("Wave %s | Lv %d | %d gems"):format(
-					tostring(Match.Wave() or "?"), Account.Level(), Account.Gems()))
 			end
 		else
 			WasActive = false
