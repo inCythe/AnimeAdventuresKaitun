@@ -6243,17 +6243,6 @@ function Match.Decide()
 		LogT("End", "target level reached -> leave")
 		return "leave"
 	end
-	-- if a challenge is pending and joinable, leave to queue it. This catches
-	-- challenges that were already available before the match started and
-	-- don't line up with a reset boundary.
-	if ChallengesEnabled() then
-		local Level = Account.Level()
-		local Def, Uuid = PickChallenge(Level)
-		if Def then
-			LogT("End", "pending %s challenge -> leave to queue", Def.Mode)
-			return "leave"
-		end
-	end
 	-- reset minute hit during this match, or the 30-min slot changed while
 	-- playing: leave at the end instead of replaying so the lobby can queue
 	-- the new challenges.
