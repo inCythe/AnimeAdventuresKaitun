@@ -18,8 +18,10 @@
 --        daily challenge  (level 25+)
 --        normal challenge (level 15+)
 --        level <  TargetLevel -> story act 1 solo, vote lose at wave 6, replay
+--                                (runs even after the compass unit is owned)
 --        level >= TargetLevel -> world skip to act 6, full clear, leave, then
---                                Infinite vote-lose loop
+--                                Infinite vote-lose loop. If the compass unit
+--                                is already owned, Infinite is skipped.
 --
 -- MATCH
 --   vote start only while the real vote popup is open (votes start once),
@@ -247,8 +249,10 @@ local Config = {
 	StatsOverlay = true,          -- black screen + full stats panel in lobby and matches
 	AutoSell = true,              -- sell spare units so the inventory never fills
 	FpsBoost = true,              -- run the embedded FPS optimizer inside matches
-	ChallengesOnlyAfterCompass = false, -- once the compass unit is owned, stop
-	                             -- joining story/infinite (challenges still run)
+	-- When true, Daily/Normal challenges only run after the compass unit is
+	-- owned. The story level grind always runs until TargetLevel, and the
+	-- Infinite loop is always skipped once the compass unit is owned.
+	ChallengesOnlyAfterCompass = false,
 	MatchmakingRetries = 4,
 	MatchmakingCooldown = 20,   -- wait after a timed-out queue before requeueing
 	QueueTimeout = 300,         -- leave the queue after 5 minutes still unjoined
@@ -4388,22 +4392,16 @@ function Lobby.Plan()
 		end
 	end
 
-	-- challenges-only mode: once the compass UNIT is actually owned (the pick
-	-- alone does not count), stop joining story, act 6 and Infinite. This must
-	-- come BEFORE those branches — otherwise they join first and this is never
-	-- reached. Daily/normal challenges above still run on every lobby visit.
-	local CompassUnit = Account.CompassUnit()
-	if Config.ChallengesOnlyAfterCompass and CompassUnit
-		and Account.HasUnit(CompassUnit) then
-		return "idle"
-	end
-
+	-- Story level grind ALWAYS runs until TargetLevel, even when the compass
+	-- unit was already obtained early. Owning the compass only affects the
+	-- endgame (Infinite), never the story leveling loop.
 	if Level < Config.TargetLevel then
 		return Lobby.JoinStory() and "joined" or "idle"
 	end
 
-	-- full-clear act 6 first: the world skipper jumps acts 1-5, then we clear
-	-- act 6 and leave. Infinite is only joined once act 6 is already cleared.
+	-- At/above TargetLevel. Daily/normal challenges already ran above.
+	-- Full-clear act 6 first: the world skipper jumps acts 1-5, then we clear
+	-- act 6 and leave.
 	if Config.SkipStory then
 		local Joined, AlreadyCleared = Lobby.JoinAct6()
 		if Joined then
@@ -4414,7 +4412,13 @@ function Lobby.Plan()
 		end
 	end
 
+	-- Infinite loop: skipped once the compass unit is owned. The compass was
+	-- the endgame goal, so there is no reason to run Infinite afterwards.
 	if Config.DoInfinite then
+		local CompassUnit = Account.CompassUnit()
+		if CompassUnit and Account.HasUnit(CompassUnit) then
+			return "idle"
+		end
 		return Lobby.JoinInfinite() and "joined" or "idle"
 	end
 	return "idle"
@@ -6053,12 +6057,14 @@ function Match.Decide()
 		LogT("End", "target level reached -> leave")
 		return "leave"
 	end
-	-- challenges-only mode: once the compass unit is owned, a story/infinite
-	-- match must not replay — leave so the lobby only queues challenges.
-	if Config.ChallengesOnlyAfterCompass then
+	-- Once the compass unit is owned AND the target level is reached, never
+	-- replay a loop match (the Infinite endgame is skipped after the compass).
+	-- Below the target level the story grind still replays so leveling keeps
+	-- going even with the compass owned.
+	if Account.Level() >= Config.TargetLevel then
 		local CompassUnit = Account.CompassUnit()
 		if CompassUnit and Account.HasUnit(CompassUnit) then
-			LogT("End", "challenges-only mode (compass owned) -> leave")
+			LogT("End", "compass owned and target reached -> leave (skip Infinite)")
 			return "leave"
 		end
 	end
