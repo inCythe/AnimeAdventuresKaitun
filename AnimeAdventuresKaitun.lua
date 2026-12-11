@@ -1468,14 +1468,17 @@ function UI.Overlay()
 		local HasUnique = UniqueText == "Yes"
 		if HasUnique ~= UniqueBack then
 			UniqueBack = HasUnique
-			local Edge = HasUnique and Color3.fromRGB(5, 22, 15) or Theme.Back
-			local Mid = HasUnique and Color3.fromRGB(12, 62, 40) or Theme.Back2
-			BackGradient.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Edge),
-				ColorSequenceKeypoint.new(0.55, Mid),
-				ColorSequenceKeypoint.new(1, Edge),
-			})
-			Glow.BackgroundColor3 = HasUnique and Theme.Good or Theme.Accent
+			if HasUnique then
+				RainbowGradient(BackGradient)
+				Glow.BackgroundColor3 = Theme.Accent
+			else
+				BackGradient.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Theme.Back),
+					ColorSequenceKeypoint.new(0.55, Theme.Back2),
+					ColorSequenceKeypoint.new(1, Theme.Back),
+				})
+				Glow.BackgroundColor3 = Theme.Accent
+			end
 		end
 
 		local Endgame = math.max(Config.TargetLevel, 1)
