@@ -1,61 +1,3 @@
--- Anime Adventures - Kaitun (single-hosted-script rewrite)
--- Game: [UPD 21] Anime Adventures - lobby place 8304191830
---
--- The only Kaitun script hosted in this repo; loader.lua downloads it and
--- re-queues it on every teleport. Always fetched over HTTP - no executor
--- workspace copy is used. Detects lobby vs match by itself.
---
--- LOBBY (each visit, after waiting for the game to finish loading)
---   1. redeem level-gated codes (verified against profile.redeemed_codes)
---   2. celestial compass pick - only while the summon GUI slot is empty
---   3. claim daily login / board missions / level rewards / quests / battlepass
---   4. one 10x summon while the team has fewer than 6 units (no saved files)
---   5. equip the configured Team, otherwise the best owned units
---   6. auto sell spare units (see AUTO SELL below)
---   7. trait reroll on the compass unit once it is owned (see TRAITS below)
---   8. planner, in this order:
---        hunt when gems >= HuntFrom and the compass unit is missing
---        daily challenge  (level 25+)
---        normal challenge (level 15+)
---        level <  TargetLevel -> story act 1 solo, vote lose at wave 6, replay
---                                (runs even after the compass unit is owned)
---        level >= TargetLevel -> world skip to act 6, full clear, leave, then
---                                Infinite vote-lose loop. If the compass unit
---                                is already owned, Infinite is skipped.
---
--- MATCH
---   vote start only while the real vote popup is open (votes start once),
---   scan the lane once, place combat units then farms, upgrade by priority,
---   vote wave skip, vote lose at LoseWave in loop modes, then fire exactly one
---   end-of-match decision: replay the loop, or leave to the lobby.
---   optimizer.lua is embedded verbatim as the FPS booster and runs ONLY here.
---
--- TRAITS
---   once CompassUnit is owned: reroll traits with tokens -> star remnants ->
---   limited remnants, always keeping Unique. Re-reads the unit before each
---   roll, stops on Unique or when reroll resources run out. Runs once per unit
---   (saved to disk).
---
--- AUTO SELL
---   after summoning / hunting and on each lobby visit. Never sells locked,
---   equipped, level > 1, or Mythic/Secret units. Keeps one copy of every
---   configured Team/Compass unit and sells the rest (batches of 50).
---
--- UI
---   full-screen black-screen stats dashboard in lobby and matches with a
---   top-center ON/OFF toggle. Choice persists between servers.
---
--- CONFIG: edit Config below or set getgenv().Kaitun before running. Any key
---   you leave out keeps its Config default. Accepted getgenv keys: TargetLevel,
---   CompassUnit, Team, RollAtGems, SaveGems, Challenges,
---   ChallengesOnlyAfterCompass, FpsBoost, AutoSell, SkipCutscenes, StatsOverlay,
---   Summon, LoseWave, AutoTrait, TraitKeep, TraitSources, TraitMinResources.
--- Debug: getgenv().AAKaitun (State/Lobby/Match/Account), getgenv().AAKaitunStop.
--- end header
-
--- ============================================================================
--- boot
--- ============================================================================
 if not game:IsLoaded() then
 	game.Loaded:Wait()
 end
@@ -76,17 +18,9 @@ local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 local Env = (getgenv and getgenv()) or _G
 
--- The loader queues itself AND the script queues BootCode for the next server,
--- so two copies can start in the same place and race on spawn/upgrade remotes.
--- PlayerGui is fresh after a teleport, so a marker here is a safe one-per-server
--- guard that does not survive into the next match.
 local ConfigFileName = "AAKaitun_" .. tostring(Player.Name) .. ".json"
 
 if PlayerGui:FindFirstChild("AAKaitunRunning") then
-	-- A second copy is usually launched with a fresh getgenv().Kaitun. Hand
-	-- that config to the already-running copy through the shared JSON file,
-	-- plus a marker stamp so it is adopted instead of overwritten, before
-	-- exiting. Otherwise the running copy never sees the new settings.
 	pcall(function()
 		local G = type(getgenv) == "function" and getgenv() or nil
 		if type(G) == "table" and type(G.Kaitun) == "table"
@@ -116,13 +50,10 @@ local function Log(Format, ...)
 	print(("[AA Kaitun] " .. Format):format(...))
 end
 
--- Organised logging: every line carries a short category tag so a busy console
--- is readable at a glance.
 local function LogT(Tag, Format, ...)
 	print(("[AA Kaitun][%s] " .. Format):format(Tag, ...))
 end
 
--- game modules ---------------------------------------------------------------
 local Loader = require(ReplicatedStorage:WaitForChild("src"):WaitForChild("Loader"))
 
 local function SafeLoad(Kind, Name)
@@ -130,7 +61,6 @@ local function SafeLoad(Kind, Name)
 	return Ok and Result or nil
 end
 
--- the client bootstrap only registers its services after SERVER_READY flips
 local BootDeadline = os.clock() + 90
 repeat
 	local Flag = workspace:FindFirstChild("SERVER_READY")
@@ -170,38 +100,29 @@ local GameplaySettings = SafeLoad("load_data", "GameplaySettings") or {}
 local PlayerLevelRewards = SafeLoad("load_data", "PlayerLevelRewards") or {}
 local Traits = SafeLoad("load_data", "Traits") or {}
 
--- ============================================================================
--- config
--- ============================================================================
 local Config = {
-	-- progression ------------------------------------------------------------
-	TargetLevel = 50,             -- below this: story loop, at/above: act 6 clear then Infinite
-	StoryAct = 1,                 -- act of the first story world used for the loop
-	SkipStory = true,             -- at TargetLevel, skip acts 1-5 and clear act 6 first
-	SkipWorld = nil,              -- world to skip; nil = first story world
-	SkipAct = nil,                -- act to clear; nil = last act (act 6)
-	LoseWave = 6,                 -- vote lose at this wave in loop modes (0 = off)
+	TargetLevel = 50,
+	StoryAct = 1,
+	SkipStory = true,
+	SkipWorld = nil,
+	SkipAct = nil,
+	LoseWave = 6,
 	NormalChallengeLevel = 15,
 	DailyChallengeLevel = 25,
 	DoChallenges = true,
 	DoInfinite = true,
 
-	-- summoning / hunting ----------------------------------------------------
-	Summon10Once = true,          -- one 10x roll per account (saved to disk)
+	Summon10Once = true,
 	SummonBanner = "EventClover",
-	HuntFrom = 20000,             -- go hunting when gems reach this
-	-- hunt window is minute 01-50 (XX:51 -> XX:00 is blocked).
-	KeepGems = 0,                 -- never roll below this
+	HuntFrom = 20000,
+	KeepGems = 0,
 	MaxHuntRolls = 400,
-	CompassUnit = "elyssia",      -- the celestial compass pick (nil = skip)
+	CompassUnit = "elyssia",
 	CompassId = "celestial_compass_u21",
 
-	-- team -------------------------------------------------------------------
-	Team = nil,                   -- e.g. { "bulby", "windsong" }; nil = best units
+	Team = nil,
 	EquipTeam = true,
 
-	-- lobby chores -----------------------------------------------------------
-	-- group + favorite are retried while the social compass code is unredeemed
 	JoinGroup = true,
 	GroupId = 10611639,
 	GroupName = "Gomu",
@@ -219,47 +140,40 @@ local Config = {
 		{ "2BILLIONAA", 50 },
 		{ "NIGHTMAREARENA", 20 },
 		{ "SORRY4SHUTDOWN", 20 },
+		{ "MATCHMAKINGFIX1226", 20 },
 	},
-	Claims = true,                -- daily / missions / quests / levels / battlepass
-	AcceptMissions = true,        -- start untaken daily board missions
+	Claims = true,
+	AcceptMissions = true,
 
-	-- match placement --------------------------------------------------------
-	Percent = 5,                  -- scan centre: % along the enemy path
+	Percent = 5,
 	NodeSpacing = 2.5,
 	RadiusGround = 40,
 	RadiusHill = 40,
-	RadiusFarm = 10,              -- extra ring outside RadiusGround for farms
+	RadiusFarm = 10,
 	FarmTerrain = "ground",
 	DefaultRange = 8,
 	RangeSafety = 0.8,
 	MaxPlaceRadius = 28,
 	MaxFarmPlaceRadius = 45,
-	MinCombatFirst = 2,           -- combat units placed before any farm
-	PlaceUntilFull = true,        -- place while something is placeable
+	MinCombatFirst = 2,
+	PlaceUntilFull = true,
 	ClaimSeconds = 3,
 	ActionDelay = 0.5,
 
-	-- votes ------------------------------------------------------------------
 	VoteStart = true,
 	VoteSkip = true,
 
-	-- quality of life --------------------------------------------------------
-	-- the FPS optimizer is embedded verbatim and only runs inside matches
 	SkipCutscenes = true,
-	StatsOverlay = true,          -- black screen + full stats panel in lobby and matches
-	AutoSell = true,              -- sell spare units so the inventory never fills
-	FpsBoost = true,              -- run the embedded FPS optimizer inside matches
-	-- When true, Daily/Normal challenges only run after the compass unit is
-	-- owned. The story level grind always runs until TargetLevel, and the
-	-- Infinite loop is always skipped once the compass unit is owned.
+	StatsOverlay = true,
+	AutoSell = true,
+	FpsBoost = true,
 	ChallengesOnlyAfterCompass = false,
 	MatchmakingRetries = 4,
-	MatchmakingCooldown = 20,   -- wait after a timed-out queue before requeueing
-	QueueTimeout = 300,         -- leave the queue after 5 minutes still unjoined
-	MatchIdleTimeout = 300,     -- leave a match that never starts within 5 minutes
-	JoinTimeout = 300,          -- rejoin this place if no story/challenge joins in 5 minutes
+	MatchmakingCooldown = 20,
+	QueueTimeout = 300,
+	MatchIdleTimeout = 300,
+	JoinTimeout = 300,
 
-	-- auto trait reroll (compass unit; Unique is always kept) ----------------
 	AutoTrait = true,
 	TraitKeep = { "unique" },
 	TraitSources = { "token", "star_remnant", "star_remnant_limited" },
@@ -268,9 +182,6 @@ local Config = {
 	TraitChangeTimeout = 5,
 }
 
--- Normalize the AutoTrait toggle. getgenv can be changed mid-session, and
--- values may arrive as booleans, numbers or strings - treat anything other
--- than true/1/"true" as OFF so setting false actually stops the rolls.
 local function AutoTraitValue(Value)
 	if type(Value) == "boolean" then
 		return Value
@@ -285,8 +196,6 @@ local function AutoTraitValue(Value)
 	return false
 end
 
--- Live toggle: read getgenv on every check so a mid-session change takes
--- effect immediately (the baked-in BootCode config only applies on teleport).
 local function AutoTraitEnabled()
 	local Live = Env.Kaitun
 	if type(Live) == "table" and Live.AutoTrait ~= nil then
@@ -295,10 +204,6 @@ local function AutoTraitEnabled()
 	return Config.AutoTrait == true
 end
 
--- getgenv().Kaitun overrides (same names people already use) ------------------
--- The ONLY thing ever written to disk is the user's getgenv config. It is
--- stored as AAKaitun_<Username>.json so it survives teleports and executor
--- getgenv wipes. A live getgenv change is written straight back to that file.
 local ConfigFile = ConfigFileName
 local LastConfigJson = nil
 
@@ -319,8 +224,6 @@ local function ReadConfigFile()
 	return nil
 end
 
--- Some executors return a fresh getgenv() table or replace the old one, so
--- resolve it live every time instead of trusting the table captured at boot.
 local function LiveGenv()
 	if type(getgenv) == "function" then
 		local Ok, G = pcall(getgenv)
@@ -352,9 +255,6 @@ local function WriteConfigFile(Force)
 		return
 	end
 	local G = LiveGenv()
-	-- Prefer the LIVE getgenv table. If this executor hands out a fresh/empty
-	-- one, fall back to the table captured at boot - that is the config the
-	-- user just set in autoexec, and it must overwrite a stale JSON file.
 	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
 		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
 	if type(Cfg) ~= "table" then
@@ -367,8 +267,6 @@ local function WriteConfigFile(Force)
 		LogT("Config", "encode failed: %s", tostring(Json))
 		return
 	end
-	-- Compare against what is actually on disk. The old code updated its cache
-	-- even when writefile failed, which silently blocked every later sync.
 	if not Force and Json == ConfigFileJson() then
 		LastConfigJson = Json
 		return
@@ -384,12 +282,8 @@ local function WriteConfigFile(Force)
 	end
 end
 
--- Codes that actually granted a reward. This lives in the config JSON so it
--- survives re-executes, teleports and getgenv wipes.
 local CodeRewarded = {}
 
--- Set by UI.Overlay() so Lobby.RedeemCodes() can refresh the chips immediately
--- after a code is redeemed instead of waiting for the next 1s tick.
 local ForceUICodeRefresh = nil
 
 local function MarkCodeRewarded(Code)
@@ -404,11 +298,9 @@ local function MarkCodeRewarded(Code)
 		Cfg.RedeemedCodes = {}
 	end
 	Cfg.RedeemedCodes[Code] = true
-	pcall(WriteConfigFile, true) -- persist immediately
+	pcall(WriteConfigFile, true)
 end
 
--- Merge the saved redeemed-code ledger from the JSON file into the live config
--- so a fresh autoexec (which does not list the key) cannot wipe it.
 do
 	local FileCfg = ReadConfigFile()
 	if type(FileCfg) == "table" and type(FileCfg.RedeemedCodes) == "table"
@@ -424,9 +316,6 @@ do
 	end
 end
 
--- live getgenv config wins; the file is the fallback after a teleport. When
--- getgenv has a config it is FORCED to disk, so a stale file from an older
--- run can never keep overriding the config the user just set in autoexec.
 local User = type(Env.Kaitun) == "table" and Env.Kaitun or ReadConfigFile()
 if type(Env.Kaitun) == "table" then
 	LogT("Config", "using getgenv().Kaitun (CompassUnit=%s); overwriting %s",
@@ -435,15 +324,13 @@ if type(Env.Kaitun) == "table" then
 elseif type(User) == "table" then
 	LogT("Config", "no getgenv config - loaded %s (CompassUnit=%s)",
 		ConfigFile, tostring(User.CompassUnit))
-	Env.Kaitun = User -- make the loaded file the live config too
+	Env.Kaitun = User
 end
 if type(User) ~= "table" then
 	warn("[AA Kaitun] no getgenv config and no " .. ConfigFile .. " - aborting")
 	return
 end
 
--- Apply a user config table to the live runtime settings. Called at boot and
--- again when a second instance hands us a fresh config through the JSON file.
 local function ApplyUserConfig(User)
 	local function Num(Value)
 		return tonumber(Value)
@@ -471,7 +358,6 @@ local function ApplyUserConfig(User)
 	if type(User.TraitKeep) == "table" then Config.TraitKeep = User.TraitKeep end
 	if type(User.TraitSources) == "table" then Config.TraitSources = User.TraitSources end
 	if Num(User.TraitMinResources) then Config.TraitMinResources = math.floor(Num(User.TraitMinResources)) end
-	-- restore the redeemed-code ledger saved in the config JSON
 	if type(User.RedeemedCodes) == "table" then
 		for Code, Flag in pairs(User.RedeemedCodes) do
 			if Flag then
@@ -485,7 +371,6 @@ if type(User) == "table" then
 	ApplyUserConfig(User)
 end
 
--- keep the JSON in sync whenever the user changes getgenv().Kaitun
 local RunningMarker = PlayerGui:FindFirstChild("AAKaitunRunning")
 local LastConfigStamp = RunningMarker and tonumber(RunningMarker:GetAttribute("ConfigStamp")) or 0
 
@@ -505,14 +390,12 @@ local function SyncConfigFile()
 			ApplyUserConfig(Loaded)
 			LogT("Config", "adopted config from the second instance")
 		end
-		return -- never overwrite the file we just adopted
+		return
 	end
 	WriteConfigFile()
 end
 SyncConfigFile()
 
--- poll independently of the lobby/match settings loops so a live edit lands
--- within a few seconds no matter what the bot is doing
 task.spawn(function()
 	while true do
 		if LiveGenv().AAKaitunStop then
@@ -523,16 +406,8 @@ task.spawn(function()
 	end
 end)
 
--- survive lobby <-> match teleports ------------------------------------------
--- The queued stub ALWAYS reloads the hosted script over HTTP - there is no
--- local executor-workspace copy or fallback, so a stale cached file can never
--- replace the version you published. The user config is embedded because
--- getgenv() is wiped on teleport in some executors.
 local SCRIPT_URL = Env.AAKaitunUrl
 	or "https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/AnimeAdventuresKaitun.lua"
--- The JSON contains double quotes, so it cannot be pasted straight into a Lua
--- string literal (that was the "Expected ')' ... got 'RollAtGems'" teleport
--- error). %q escapes it; the function form of gsub also keeps any '%' literal.
 local OkJson, UserJson = pcall(function()
 	return HttpService:JSONEncode(type(User) == "table" and User or {})
 end)
@@ -567,28 +442,18 @@ pcall(function()
 end)
 
 
--- ============================================================================
--- state (in-memory only - the game profile / inventory is the real ledger)
--- ============================================================================
 local State = {
-	Clear = {},         -- challenge mode -> uuid already handled (this session)
-	TraitRoll = {},     -- unit id -> { doneAt, gotUnique, traits, rolls }
-	BlackScreen = true, -- overlay switch
-	Current = nil,      -- { Kind = "story"|"infinite"|"challenge", ... } for the match
+	Clear = {},
+	TraitRoll = {},
+	BlackScreen = true,
+	Current = nil,
 }
 
--- No JSON files are written or read any more. Keep the names as no-ops so the
--- existing call sites stay harmless; ownership of the compass unit, the unit
--- count and the profile's challenge ledger decide everything between visits.
 local function SaveState() end
 local function LoadState() end
 
--- ============================================================================
--- utilities
--- ============================================================================
 local Util = {}
 
--- run anything on its own thread: a few remotes never return on bad arguments
 function Util.Call(Timeout, Fn, ...)
 	local Args = table.pack(...)
 	local Done, Ok, Result = false, nil, nil
@@ -616,7 +481,6 @@ function Util.Endpoint(Name)
 	return Ep
 end
 
--- server endpoints (vote_*, teleport_back_to_lobby, ...) are RemoteFunctions
 function Util.Fire(Name, ...)
 	local Ep = Util.Endpoint(Name)
 	if not Ep or not Ep:IsA("RemoteFunction") then
@@ -626,7 +490,6 @@ function Util.Fire(Name, ...)
 	return Ok and Result or nil
 end
 
--- invoke_server wrapper: returns result, completed
 function Util.Invoke(Name, ...)
 	local Ok, Result = Util.Call(15, InvokeServer, Name, ...)
 	if not Ok then
@@ -636,7 +499,6 @@ function Util.Invoke(Name, ...)
 	return Result, true
 end
 
--- wait until Read() differs from Before; nil on timeout
 function Util.Changed(Read, Before, Timeout)
 	local Deadline = os.clock() + (Timeout or 3)
 	repeat
@@ -667,7 +529,6 @@ function Util.Set(List)
 	return Out
 end
 
--- CFrame that looks at a flat target; safe when the points coincide
 function Util.LookAt(Position, Target)
 	local Flat = Vector3.new(Target.X, Position.Y, Target.Z)
 	if (Flat - Position).Magnitude < 0.05 then
@@ -676,8 +537,6 @@ function Util.LookAt(Position, Target)
 	return CFrame.lookAt(Position, Flat)
 end
 
--- Last resort for a stuck lobby/match: rejoin this place so the whole script
--- starts fresh on a new server instead of sitting idle forever.
 local function RejoinThisPlace()
 	LogT("Lobby", "rejoining place %d to clear a stuck state", game.PlaceId)
 	pcall(function()
@@ -685,9 +544,6 @@ local function RejoinThisPlace()
 	end)
 end
 
--- ============================================================================
--- account reads
--- ============================================================================
 local Account = {}
 
 function Account.Profile()
@@ -737,8 +593,6 @@ function Account.Level()
 	return 1
 end
 
--- unit ids from the config are matched case- and punctuation-insensitively
--- (e.g. "shadow sorcerer incident" resolves "Shadow Sorcerer (Incident)")
 local UnitIdLookup
 local function NormalizeUnit(Value)
 	return (tostring(Value):lower():gsub("[^%w]", ""))
@@ -770,12 +624,7 @@ function Account.UnitName(Id)
 	return type(Name) == "string" and Name or tostring(Id)
 end
 
--- Always use the configured compass unit (getgenv().Kaitun.CompassUnit wins over
--- the built-in default). The profile pick is only the CURRENT pick: if it does
--- not match this value we re-fire set_celestial_compass_pick with this one.
 function Account.CompassUnit()
-	-- read the LIVE getgenv config every time; never fall back to the built-in
-	-- default while a user config exists
 	local Live = type(Env.Kaitun) == "table" and Env.Kaitun.CompassUnit or nil
 	local Raw = Live ~= nil and Live or Config.CompassUnit
 	return Raw and Account.UnitId(Raw) or nil
@@ -802,7 +651,6 @@ function Account.HasUnit(Id)
 	return false
 end
 
--- wait until the collection actually replicated (fresh joins are empty at first)
 function Account.WaitCollection(Timeout)
 	local Deadline = os.clock() + (Timeout or 30)
 	while os.clock() < Deadline do
@@ -828,9 +676,6 @@ function Account.WaitSession(Timeout)
 end
 
 
--- ============================================================================
--- stats UI: full-screen black-screen stats dashboard (lobby + matches)
--- ============================================================================
 local UI = {}
 
 
@@ -870,11 +715,11 @@ function UI.Overlay()
 	}
 
 	local Icons = {
-		Rerolls = "rbxassetid://99186363801156",   -- Trait Rerolls
-		Remnants = "rbxassetid://137988080790367", -- Star Remnants
-		Compass = "rbxassetid://137369120766463",  -- Celestial Compass
-		Gems = "rbxassetid://71405874061254",      -- Gems
-		Logo = "rbxassetid://73535842368256",      -- Anime Adventures logo
+		Rerolls = "rbxassetid://99186363801156",
+		Remnants = "rbxassetid://137988080790367",
+		Compass = "rbxassetid://137369120766463",
+		Gems = "rbxassetid://71405874061254",
+		Logo = "rbxassetid://73535842368256",
 	}
 
 	local ActivityNames = {
@@ -904,7 +749,6 @@ function UI.Overlay()
 		return New("TextLabel", Props, Parent)
 	end
 
-	-- animated gradient outline
 	local function GradientStroke(Parent, Thickness)
 		local Stroke = New("UIStroke", {
 			Color = Color3.new(1, 1, 1),
@@ -924,7 +768,6 @@ function UI.Overlay()
 		}):Play()
 	end
 
-	-- background -------------------------------------------------------------
 	local Back = New("Frame", {
 		Name = "Black",
 		Size = UDim2.fromScale(1, 1),
@@ -958,10 +801,6 @@ function UI.Overlay()
 		}),
 	}, Glow)
 
-	-- content ------------------------------------------------------------------
-	-- The panel adapts its WIDTH to the device and the code chips collapse to
-	-- one column on a narrow phone screen. The Account cards always stay in
-	-- two columns, matching the original layout.
 	local Content = New("CanvasGroup", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -975,7 +814,6 @@ function UI.Overlay()
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		HorizontalAlignment = Enum.HorizontalAlignment.Center,
 	}, Content)
-	-- room for the outlines: a CanvasGroup clips anything outside its bounds
 	New("UIPadding", {
 		PaddingLeft = UDim.new(0, 12),
 		PaddingRight = UDim.new(0, 12),
@@ -983,32 +821,24 @@ function UI.Overlay()
 		PaddingBottom = UDim.new(0, 10),
 	}, Content)
 
-	-- forward references: the grids and pill constraint are built below
 	local StatsGrid, CodesGrid, PillMax
 
-	-- Keep the top-center switch clear (it ends at y=42), but use almost the
-	-- whole screen everywhere else. The content is nudged down by half the
-	-- difference between the top and bottom margins.
 	local TOP_MARGIN = 44
 	local BOTTOM_MARGIN = 6
 	local SIDE_MARGIN = 6
 	Content.Position = UDim2.new(0.5, 0, 0.5, (TOP_MARGIN - BOTTOM_MARGIN) / 2)
 
-	-- AbsoluteSize includes UIScale, so dividing by the current scale gives the
-	-- true unscaled size. Both axes are checked and the panel can grow up to 2x.
 	local Scale = New("UIScale", { Scale = 1 }, Content)
 	local function Rescale()
 		local View = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
 		local Aspect = View.X / math.max(View.Y, 1)
-		-- The Account cards always stay in 2 columns; only the code chips
-		-- collapse to 1 on a narrow phone screen.
 		local Width, CodeCols
 		if Aspect < 0.8 then
-			Width, CodeCols = 420, 1 -- phone portrait
+			Width, CodeCols = 420, 1
 		elseif Aspect < 1.35 then
-			Width, CodeCols = 640, 3 -- tablet / standard
+			Width, CodeCols = 640, 3
 		else
-			Width, CodeCols = 880, 3 -- desktop / landscape
+			Width, CodeCols = 880, 3
 		end
 		if Content.Size.X.Offset ~= Width then
 			Content.Size = UDim2.fromOffset(Width, 0)
@@ -1055,7 +885,6 @@ function UI.Overlay()
 	end
 	Content:GetPropertyChangedSignal("AbsoluteSize"):Connect(Rescale)
 
-	-- header: logo + account line, sized by a layout ---------------------------
 	local Header = New("Frame", {
 		LayoutOrder = 1,
 		Size = UDim2.new(1, 0, 0, 0),
@@ -1083,7 +912,6 @@ function UI.Overlay()
 		Text = "",
 	})
 
-	-- status pill: grows with its text -------------------------------------------
 	local PillRow = New("Frame", {
 		LayoutOrder = 2,
 		Size = UDim2.new(1, 0, 0, 34),
@@ -1130,9 +958,6 @@ function UI.Overlay()
 		Text = "",
 	})
 
-	-- sections: every block below the header (stats, progress, codes) is built by
-	-- this one helper, so they share the same panel, outline, padding and title
-	-- row, stack in one column and can never overlap each other
 	local function Section(Order, Title)
 		local Frame = New("Frame", {
 			LayoutOrder = Order,
@@ -1188,7 +1013,6 @@ function UI.Overlay()
 		return Body, Right
 	end
 
-	-- stats: two even columns, cells are half the width minus half the gap
 	local StatsBody = Section(3, "Account")
 	StatsGrid = New("UIGridLayout", {
 		CellSize = UDim2.new(0.5, -4, 0, 52),
@@ -1198,7 +1022,6 @@ function UI.Overlay()
 		HorizontalAlignment = Enum.HorizontalAlignment.Left,
 	}, StatsBody)
 
-	-- rainbow gradient from the game's TraitReroll unique Border UIGradient
 	local function RainbowGradient(Target)
 		local Stops = {
 			{ 0, 0.592755, 1, 0.2 }, { 0.1, 0.400755, 1, 0.2 },
@@ -1222,8 +1045,6 @@ function UI.Overlay()
 		return Gradient
 	end
 
-	-- exact live rainbow gradient from TraitReroll MOCK BG.Border (rotation 45,
-	-- animated). Applied to any UIGradient named "Border" after cloning.
 	local LIVE_RAINBOW = {
 		{ 0, 0.2, 1, 0.964657 }, { 0.1, 0.2, 0.843343, 1 },
 		{ 0.2, 0.2, 0.651343, 1 }, { 0.3, 0.2, 0.459343, 1 },
@@ -1232,7 +1053,6 @@ function UI.Overlay()
 		{ 0.8, 0.900657, 0.2, 1 }, { 0.9, 1, 0.2, 0.907343 },
 		{ 1, 1, 0.2, 0.715343 },
 	}
-	-- Add the live-verified rainbow UIGradient and animate it (rotation 45->405).
 	local function AddTokenBorder(Instance)
 		local Points = {}
 		for _, S in ipairs(LIVE_RAINBOW) do
@@ -1247,8 +1067,6 @@ function UI.Overlay()
 		return Gradient
 	end
 
-	-- Rebuild the exact TraitReroll MOCK token BG from inspected properties.
-	-- All ZIndexes are shifted to positive so they never hide behind the card.
 	local function BuildTokenBg(Parent)
 		local Bg = New("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
@@ -1304,8 +1122,6 @@ function UI.Overlay()
 		return Bg
 	end
 
-	-- one stat card: icon tile on the left, caption over value on the right.
-	-- The value shrinks to fit so long names never collide with anything.
 	local function AddCard(Order, Caption, IconId, Rainbow)
 		local Card = New("Frame", {
 			LayoutOrder = Order,
@@ -1328,11 +1144,10 @@ function UI.Overlay()
 		local IconBox = New("Frame", {
 			LayoutOrder = 1,
 			Size = UDim2.fromOffset(36, 36),
-			BackgroundColor3 = Color3.fromRGB(10, 12, 22), -- dark token background
+			BackgroundColor3 = Color3.fromRGB(10, 12, 22),
 			BorderSizePixel = 0,
 		}, Card)
 		Round(IconBox, 4)
-		-- build the exact TraitReroll MOCK BG from inspected properties
 		BuildTokenBg(IconBox)
 		local Image = New("ImageLabel", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -1347,7 +1162,6 @@ function UI.Overlay()
 			RainbowGradient(Image)
 		end
 
-		-- icon (36) + gap (8) are taken off the width, the rest is text
 		local TextColumn = New("Frame", {
 			LayoutOrder = 2,
 			Size = UDim2.new(1, -44, 1, 0),
@@ -1379,7 +1193,6 @@ function UI.Overlay()
 		return Value
 	end
 
-	-- compass unit first, Unique second, then the rest in their original order
 	local ValueCompass = AddCard(1, "Compass", Icons.Compass)
 	local ValueUnique = AddCard(2, "Unique", "rbxassetid://106165041836099", true)
 	local ValueGems = AddCard(3, "Gems", Icons.Gems)
@@ -1387,7 +1200,6 @@ function UI.Overlay()
 	local ValueRemnants = AddCard(5, "Star Remnants", Icons.Remnants)
 	local ValueLimited = AddCard(6, "Limited Remnants", Icons.Remnants)
 
-	-- progress bars: same section style as the stats ----------------------------
 	local BarsBody = Section(4, "Progress")
 	New("UIListLayout", {
 		Padding = UDim.new(0, 8),
@@ -1408,10 +1220,6 @@ function UI.Overlay()
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Text = Caption,
 		})
-		-- the game's level bar, pixel-matched to the reference screenshot:
-		-- square navy track with a 2px near-black border (the stroke grows
-		-- outward, so the track is inset 2px), a vertical cyan -> blue fill with
-		-- square corners, and big white text with a thick black outline
 		local Track = New("Frame", {
 			Position = UDim2.fromOffset(2, 19),
 			Size = UDim2.new(1, -4, 0, 12),
@@ -1435,8 +1243,6 @@ function UI.Overlay()
 			}),
 			Rotation = 90,
 		}, Fill)
-		-- progress text sits INSIDE the bar, above the fill; like the game it is
-		-- taller than the bar and overlaps its edges
 		local Percent = Label(Track, {
 			Size = UDim2.fromScale(1, 1),
 			Font = Enum.Font.GothamBlack,
@@ -1460,9 +1266,6 @@ function UI.Overlay()
 	local SetLevelBar = AddBar(1, "Level progress")
 	local SetGemBar = AddBar(2, "Gems to hunt")
 
-	-- redeemed codes: a third section in the same column, chips in the same
-	-- two-column grid as the stat cards (the favorite/compass code is skipped).
-	-- Redeemed chips are pushed to the front by RefreshCodes below.
 	local CodeChips = {}
 	local CodeCountLabel = nil
 	local function RedeemedCodeSet()
@@ -1522,7 +1325,6 @@ function UI.Overlay()
 					BorderSizePixel = 0,
 				}, Chip)
 				Round(ChipDot, 4)
-				-- dot (8) + two gaps (12) + status (50) are taken off the width
 				local CodeText = Label(Chip, {
 					LayoutOrder = 2,
 					Size = UDim2.new(1, -70, 1, 0),
@@ -1556,7 +1358,7 @@ function UI.Overlay()
 	})
 
 	local StartedAt = tick()
-	local UniqueBack = nil -- last Unique state applied to the background
+	local UniqueBack = nil
 
 	local function Fmt(Value)
 		local Str = tostring(math.floor(tonumber(Value) or 0))
@@ -1564,8 +1366,6 @@ function UI.Overlay()
 		return (Out:gsub("^,", ""))
 	end
 
-	-- Unique card: green "Yes" once the compass unit has the Unique trait,
-	-- otherwise the account's total trait reroll count in red.
 	local function UniqueStatus()
 		local UnitId = Account.CompassUnit()
 		local HasUnique = false
@@ -1599,7 +1399,6 @@ function UI.Overlay()
 		return tostring(Count), Count > 0 and Theme.Bad or Theme.Muted
 	end
 
-	-- "shadow_sorcerer" / "Shadow sorcerer" -> "Shadow Sorcerer"
 	local function Pretty(Id)
 		local Def = Units[Id]
 		local Name = type(Def) == "table" and Def.name or Id
@@ -1619,9 +1418,6 @@ function UI.Overlay()
 		local Gems = Account.Gems()
 		local Up = math.floor(tick() - StartedAt)
 
-		-- header + pill (challenge countdown lives in the header time).
-		-- Use the server clock so the countdown matches the actual :00/:30
-		-- challenge reset, falling back to the local clock if unavailable.
 		local OkServer, ServerNow = pcall(function()
 			return workspace:GetServerTimeNow()
 		end)
@@ -1643,17 +1439,12 @@ function UI.Overlay()
 		PillText.Text = table.concat(Parts, "   ·   ")
 		Dot.BackgroundColor3 = Running and Theme.Good or Theme.Warn
 
-		-- cards
 		local CompassUnit = Account.CompassUnit()
 		local CompassOwned = CompassUnit and Account.HasUnit(CompassUnit) or false
-		-- the pick is stored on the profile as soon as it is chosen, while the
-		-- item can stay in inventory; both mean the compass is already used
 		local SavedPick = Account.Profile()._celestial_compass_pick
 		local CompassPicked = CompassUnit ~= nil and type(SavedPick) == "string"
 			and SavedPick ~= "" and SavedPick:lower() == tostring(CompassUnit):lower()
 		local CompassChosen = CompassOwned or CompassPicked
-		-- green only when the unit is actually in the collection; a pick that
-		-- has not become a unit yet stays red
 		local CompassColor = CompassOwned and Theme.Good or Theme.Bad
 		local CompassCount = tonumber(Items[Config.CompassId])
 		if CompassChosen then
@@ -1674,8 +1465,6 @@ function UI.Overlay()
 		ValueUnique.Text = UniqueText
 		ValueUnique.TextColor3 = UniqueColor
 
-		-- once the compass unit lands Unique, switch the black-screen
-		-- background from the normal purple-black to a green-tinted one
 		local HasUnique = UniqueText == "Yes"
 		if HasUnique ~= UniqueBack then
 			UniqueBack = HasUnique
@@ -1689,16 +1478,12 @@ function UI.Overlay()
 			Glow.BackgroundColor3 = HasUnique and Theme.Good or Theme.Accent
 		end
 
-		-- bars
 		local Endgame = math.max(Config.TargetLevel, 1)
 		SetLevelBar(Level / Endgame, ("Level %d [%d/%d]"):format(Level, Level, Endgame))
 		local Hunt = math.max(Config.HuntFrom, 1)
 		SetGemBar(Gems / Hunt, ("Gems [%s/%s]"):format(Fmt(Gems), Fmt(Hunt)))
 	end
 
-	-- black screen switch: its own ScreenGui above the overlay, so it stays
-	-- clickable while the black screen is hidden. Off = overlay hidden and 3D
-	-- rendering back on. The choice is saved and survives teleports.
 	local BlackOn = State.BlackScreen ~= false
 
 	local ToggleGui = Instance.new("ScreenGui")
@@ -1712,8 +1497,6 @@ function UI.Overlay()
 	local function RefreshCodes()
 		local Set = RedeemedCodeSet()
 		local Done = 0
-		-- two passes: count the redeemed ones, then lay them out first in the
-		-- grid (LayoutOrder drives UIGridLayout) with pending ones after them
 		for _, Chip in ipairs(CodeChips) do
 			Chip.Done = Set[Chip.Code] == true or CodeRewarded[Chip.Code] == true
 			if Chip.Done then
@@ -1739,8 +1522,6 @@ function UI.Overlay()
 		end
 	end
 	RefreshCodes()
-	-- expose so Lobby.RedeemCodes can refresh the chips immediately after a
-	-- code redeems instead of waiting for the overlay's next 1s tick
 	ForceUICodeRefresh = RefreshCodes
 
 	local Toggle = New("TextButton", {
@@ -1795,9 +1576,6 @@ function UI.Overlay()
 end
 
 
--- ============================================================================
--- fps boost - optimizer.lua, embedded verbatim (runs in matches only)
--- ============================================================================
 local Fps = {}
 
 function Fps.Apply()
@@ -2016,14 +1794,8 @@ a.a3()
 c.c1()
 d.d2()
 end
--- ============================================================================
--- cinematic skip (summon / hatch / reward popups)
--- ============================================================================
--- Same hooker as skip_cutscenes.lua: hook once, verify, retry only if the
--- lazy-loaded modules were not there yet. No perpetual scanning; the stub has
--- a private upvalue tag so a replacement is never hooked again on a retry.
 local Cinematic = {
-	HookedFn = setmetatable({}, { __mode = "k" }), -- function identity, weak keys
+	HookedFn = setmetatable({}, { __mode = "k" }),
 	HookedName = {},
 	Count = 0,
 }
@@ -2130,9 +1902,6 @@ task.spawn(function()
 		#Missing > 0 and (" | still missing: " .. table.concat(Missing, ", ")) or "")
 end)
 
--- ============================================================================
--- anti-afk
--- ============================================================================
 function Account.AntiAfk()
 	local VirtualUser = game:GetService("VirtualUser")
 	Player.Idled:Connect(function()
@@ -2143,9 +1912,6 @@ function Account.AntiAfk()
 	end)
 end
 
--- ============================================================================
--- game settings - fire toggle_setting only when a value is actually wrong
--- ============================================================================
 local GameSettings = {
 	Lobby = {
 		{ "hide_other_pets", true },
@@ -2159,12 +1925,11 @@ local GameSettings = {
 	},
 }
 
--- Player._settings mirrors every toggle_setting key as a ValueBase child
 local function SettingValue(Name)
 	local Folder = Player:FindFirstChild("_settings")
 	local Value = Folder and Folder:FindFirstChild(Name)
 	if Value and Value:IsA("ValueBase") then
-		return Value.Value -- false is a valid value, don't use an and/or chain
+		return Value.Value
 	end
 	return nil
 end
@@ -2192,9 +1957,6 @@ function GameSettings.Ensure(Which)
 	end
 end
 
--- ============================================================================
--- group join - once per account, before redeeming codes
--- ============================================================================
 local function UiRoots()
 	local Roots = { game:GetService("CoreGui") }
 	if GetHui then
@@ -2226,9 +1988,6 @@ local function ButtonAlive(Button)
 	return Ok and Alive
 end
 
--- Live-verified VirtualInputManager press: select the button, give the engine
--- time to focus it, then hold Return briefly. Do NOT unselect immediately —
--- that cancels the press before the game registers it.
 local function PressButton(Button)
 	pcall(function()
 		Button.Selectable = true
@@ -2330,16 +2089,11 @@ local function FindFavoriteButton()
 	return nil
 end
 
--- Once the pick has become an owned unit the compass item is consumed, so the
--- code can never be redeemed again. Owned unit == compass flow already done.
 local function CompassUnitOwned()
 	local Pick = Account.CompassUnit()
 	return Pick ~= nil and Account.HasUnit(Pick) == true
 end
 
--- set_celestial_compass_pick stores the chosen pick on the profile immediately,
--- while the item can stay in inventory until it is actually spent. That means
--- the pick is the reliable "already chosen" signal on a fresh lobby visit.
 local function CompassPickSet()
 	local Pick = Account.CompassUnit()
 	if not Pick then
@@ -2352,8 +2106,6 @@ local function CompassPickSet()
 	return Saved:lower() == tostring(Pick):lower()
 end
 
--- The compass item in inventory is the only success signal: getting it from
--- the code means the group join + favorite actually registered on the account.
 local function HasCompassInInventory()
 	local P = Account.Profile()
 	local Items = type(P.inventory) == "table"
@@ -2362,8 +2114,6 @@ local function HasCompassInInventory()
 	return (tonumber(Items[Config.CompassId]) or 0) > 0
 end
 
--- Open/hide the in-world Code UI. Live-verified: Gui.Enabled is what actually
--- opens it; Window.Visible stays true regardless. Use Enabled only.
 local function SetCodesUiOpen(Open)
 	local Gui = PlayerGui:FindFirstChild("Codes")
 	if Gui then
@@ -2377,16 +2127,11 @@ local function CloseCodesUi()
 	SetCodesUiOpen(false)
 end
 
--- Get the compass item: group join -> Code UI code submit -> handle whichever
--- dialog appears (group join prompt OR favorite prompt). The ONLY success
--- signal is the compass item in inventory — IsFavorited() is never checked.
 local function EnsureCompass()
-	-- an owned unit or an already-chosen pick means the code is spent
 	if CompassUnitOwned() or CompassPickSet() or HasCompassInInventory() then
 		return true
 	end
 
-	-- 1) group join: prompt and press the join button if not in the group
 	if not IsInGroup() then
 		LogT("Group", "not in group - prompting join")
 		task.spawn(function()
@@ -2406,14 +2151,11 @@ local function EnsureCompass()
 		Unselect()
 	end
 
-	-- 2) open the Code UI directly (live-tested: no teleport needed) and
-	-- submit the compass code
 	local CodesUi = PlayerGui:WaitForChild("Codes", 10)
 	local Window = CodesUi and CodesUi:WaitForChild("Window", 5)
 	if not Window then
 		return false
 	end
-	-- enable the GUI if it is not open yet (Window.Visible is not the switch)
 	if not CodesUi.Enabled then
 		SetCodesUiOpen(true)
 	end
@@ -2426,11 +2168,9 @@ local function EnsureCompass()
 	if not EnterBox then
 		return false
 	end
-	-- set the textbox content directly; no focus / key press needed (verified live)
 	EnterBox.Text = Config.FavoriteCode
 	task.wait(0.1)
 
-	-- spam the Code UI Yes button until a prompt pops out (or compass lands)
 	local YesButton = Window.ButtonHolder and Window.ButtonHolder:FindFirstChild("Yes")
 	local SubmitDeadline = os.clock() + 8
 	while os.clock() < SubmitDeadline do
@@ -2446,9 +2186,7 @@ local function EnsureCompass()
 	end
 	Unselect()
 
-	-- 3) handle the dialog that appears: group join prompt OR favorite prompt.
-	-- throttle button presses so a stuck prompt cannot spin the loop.
-	local PROMPT_PRESS_INTERVAL = 0.8 -- seconds between any prompt button press
+	local PROMPT_PRESS_INTERVAL = 0.8
 	local LastPromptPress = 0
 	local PromptDeadline = os.clock() + 20
 	while os.clock() < PromptDeadline do
@@ -2457,14 +2195,12 @@ local function EnsureCompass()
 			return true
 		end
 		if os.clock() - LastPromptPress >= PROMPT_PRESS_INTERVAL then
-			-- group join prompt: press its "1-<name>" button
 			local JoinBtn = FindJoinButton()
 			if JoinBtn then
 				LogT("Group", "group join prompt popped - pressing join")
 				LastPromptPress = os.clock()
 				PressButton(JoinBtn)
 			else
-				-- favorite prompt: press its Yes button ("2")
 				local FavBtn = FindFavoriteButton()
 				if FavBtn then
 					LogT("Group", "favorite prompt popped - pressing Yes")
@@ -2473,36 +2209,25 @@ local function EnsureCompass()
 				end
 			end
 		end
-		task.wait(0.2) -- always yield, even while a prompt is present
+		task.wait(0.2)
 	end
 
 	CloseCodesUi()
 	return HasCompassInInventory()
 end
 
--- One entry point: group join -> Code UI code submit -> handle the prompt.
--- The compass item in inventory is the only success signal.
 local function GroupAndFavorite()
-	-- no item is left after the pick became a unit, so never re-redeem the code
 	if not Config.JoinGroup or CompassUnitOwned() or CompassPickSet() then
 		return
 	end
 	EnsureCompass()
 end
 
--- ============================================================================
--- lobby
--- ============================================================================
 local Lobby = {}
 local Match = {}
 
--- Most recent story/infinite/challenge join attempt (os.clock()). The lobby
--- watchdog uses this to rejoin the place if no match ever starts.
 Lobby.LastJoinAttempt = 0
 
--- redeemed_codes is the game's own ledger under session.profile_data: a LIST
--- of strings or a MAP { CODE = true }. WaitForRedeemed polls it after each
--- redeem, so no local file copy is needed.
 local function RedeemedSet()
 	local Set = {}
 	local function Add(Code)
@@ -2514,9 +2239,9 @@ local function RedeemedSet()
 	if type(Raw) == "table" then
 		for Code, Value in pairs(Raw) do
 			if type(Value) == "string" then
-				Add(Value) -- list form: { "CODE", ... }
+				Add(Value)
 			elseif Value then
-				Add(Code) -- map form: { CODE = true }
+				Add(Code)
 			end
 		end
 	end
@@ -2534,9 +2259,6 @@ local function WaitForRedeemed(Code, Timeout)
 	return false
 end
 
--- Social-gated codes ARE redeemed by the server but are never added to the
--- client's profile.redeemed_codes mirror. The only reliable "it worked" signal
--- is the actual reward: items / gems / gold / tokens changing.
 local function RewardFingerprint()
 	local P = Account.Profile()
 	local Inv = type(P.inventory) == "table" and P.inventory or {}
@@ -2579,15 +2301,11 @@ function Lobby.RedeemCodes()
 	local SocialCode = tostring(Config.FavoriteCode):upper()
 	for _, Entry in ipairs(Config.Codes) do
 		local Code = tostring(type(Entry) == "table" and Entry[1] or Entry):upper()
-		-- the social compass code is handled by EnsureCompass() through the
-		-- Code UI (group join + favorite prompt) - never via this remote
 		if Code == SocialCode then
 			continue
 		end
 		if not Seen[Code] then
 			Seen[Code] = true
-			-- A code that already granted its reward this session is done, even
-			-- when the profile's redeemed_codes mirror never lists it.
 			if CodeRewarded[Code] or RedeemedSet()[Code] then
 				continue
 			end
@@ -2595,17 +2313,11 @@ function Lobby.RedeemCodes()
 			if MinLevel and Level < MinLevel then
 				Locked = Locked + 1
 			else
-				-- First try WITHOUT the social flag. Only codes that answer
-				-- "needs_social" are social-gated; those get a saved config
-				-- entry. Normal codes rely on the profile ledger only.
 				local Ok, Reply = Util.Call(10, InvokeServer, "redeem_code", Code)
 				if not Ok then
 					Log("code %s: request failed (%s)", Code, tostring(Reply))
 					Pending += 1
 				elseif tostring(Reply):lower() == "needs_social" then
-					-- social-gated: the game's Code UI sends a second confirmation
-					-- arg, and the profile never lists these codes. Verify by the
-					-- actual reward appearing, then persist it to the config.
 					local BeforeReward = RewardFingerprint()
 					local Ok2, Reply2 = Util.Call(10, InvokeServer, "redeem_code", Code, true)
 					if not Ok2 then
@@ -2619,7 +2331,7 @@ function Lobby.RedeemCodes()
 							Granted = RewardFingerprint() ~= BeforeReward
 						until Granted or os.clock() >= Deadline
 						if Granted then
-							MarkCodeRewarded(Code) -- ONLY social codes go into the config
+							MarkCodeRewarded(Code)
 							Now += 1
 							Log("code %s: redeemed (social, reward applied)", Code)
 							if ForceUICodeRefresh then
@@ -2631,7 +2343,6 @@ function Lobby.RedeemCodes()
 						end
 					end
 				else
-					-- normal code: profile.redeemed_codes is the source of truth
 					if WaitForRedeemed(Code, 3) then
 						Now += 1
 						Log("code %s redeemed", Code)
@@ -2654,9 +2365,6 @@ function Lobby.RedeemCodes()
 	end
 end
 
--- ============================================================================
--- claims (one pass per lobby visit; each claim verified against the profile)
--- ============================================================================
 function Lobby.ClaimDaily()
 	local Profile = Account.Profile()
 	local Wait = tonumber(GameplaySettings.DAILY_REWARD_WAIT) or 82800
@@ -2697,7 +2405,6 @@ function Lobby.ClaimLevels()
 	table.sort(Pending)
 	Log("level rewards: claiming %s", table.concat(Pending, ", "))
 	for _, Lv in ipairs(Pending) do
-		-- the remote expects the milestone as a STRING
 		Util.Call(3, InvokeServer, "claim_player_level_rewards", tostring(Lv))
 		task.wait(0.15)
 	end
@@ -2783,7 +2490,6 @@ function Lobby.ClaimQuests()
 	local Quests = Data.quests or {}
 	local Done = Data.unique_quests_completed or {}
 
-	-- the "Daily Quests Complete!" meta quest waits for the dailies
 	local DailyOpen = false
 	for _, Quest in pairs(Quests) do
 		if type(Quest) == "table" and Quest.quest_type == "daily" then
@@ -2829,11 +2535,9 @@ function Lobby.ClaimBattlepass()
 	if type(Defs) ~= "table" or type(Data) ~= "table" then
 		return
 	end
-	-- only the current pass can be claimed; older passes stay in the profile
-	-- with xp but their rewards are rejected. The game marks the active one.
 	local Track = GameplaySettings.CURRENT_BATTLEPASS
 	if type(Track) ~= "string" or Track == "" then
-		return -- no current pass marked: skip rather than guess
+		return
 	end
 	local Def, Info = Defs[Track], Data[Track]
 	if type(Def) ~= "table" or type(Info) ~= "table" then
@@ -2881,10 +2585,6 @@ function Lobby.Claims()
 	end
 end
 
--- ============================================================================
--- auto trait reroll - runs on the compass unit once it is owned
--- spends tokens -> star remnants -> limited remnants; Unique is always kept
--- ============================================================================
 local TraitCatalog
 local function TraitLookup()
 	if not TraitCatalog then
@@ -2912,7 +2612,6 @@ local function NormTrait(Value)
 	return Text
 end
 
--- best (first) owned copy of a unit id
 local function TraitCopy(UnitId)
 	for Uuid, Unit in pairs(Account.Collection().owned_units or {}) do
 		if type(Unit) == "table" and NormTrait(Unit.unit_id) == NormTrait(UnitId) then
@@ -2922,7 +2621,6 @@ local function TraitCopy(UnitId)
 	return nil
 end
 
--- live trait list: { { id = "unique", tier = "2" }, ... }
 local function UnitTraitList(Unit)
 	local Out = {}
 	if type(Unit) ~= "table" or type(Unit.traits) ~= "table" then
@@ -2969,7 +2667,7 @@ local function TraitLabels(List)
 end
 
 local function KeptTrait(List)
-	local Keep = { unique = true } -- Unique is ALWAYS kept
+	local Keep = { unique = true }
 	for _, Name in ipairs(Config.TraitKeep or {}) do
 		Keep[NormTrait(Name)] = true
 	end
@@ -2993,7 +2691,6 @@ local function TraitResources()
 	}
 end
 
--- accept the old aliases too, but always work with the real item ids
 local function NormalizeTraitSource(Source)
 	local S = tostring(Source or ""):lower()
 	if S == "remnant" then
@@ -3006,10 +2703,6 @@ local function NormalizeTraitSource(Source)
 	return S
 end
 
--- Star remnants are consumed per rarity (verified game rule):
---   Mythic / Secret -> 5 remnants per reroll
---   Rare / Epic / Legendary (and everything else) -> 1 remnant
--- Tokens always cost 1. "TraitMinResources" stays as a safety reserve.
 local function RemnantCost(UnitId)
 	local Def = type(Units[UnitId]) == "table" and Units[UnitId] or {}
 	local Rarity = tostring(Def.rarity or ""):lower()
@@ -3055,11 +2748,8 @@ function Lobby.AutoRollTraits(UnitId)
 	State.TraitRoll = State.TraitRoll or {}
 	local Saved = State.TraitRoll[UnitId]
 	if Saved and Saved.doneAt then
-		return -- once per unit, even across teleports
+		return
 	end
-	-- HasUnit() also matches _hatched_unit_stats, so right after hunting the
-	-- unit can be "owned" before collection.owned_units replicates. Without
-	-- this wait TraitCopy returns nil and the roll is skipped.
 	local Copy = TraitCopy(UnitId)
 	if not Copy then
 		Account.WaitCollection(12)
@@ -3083,19 +2773,14 @@ function Lobby.AutoRollTraits(UnitId)
 		return
 	end
 
-	-- A roll that doesn't land just means this resource can't pay for the next
-	-- tier on this unit (remnant cost is 5 for Mythic/Secret, 1 otherwise).
-	-- Fall through to the next source instead of stopping.
-	local Exhausted = {} -- source -> true once it failed / didn't replicate
+	local Exhausted = {}
 	if not NextTraitSource(TraitResources(), Exhausted, UnitId) then
 		Log("no trait reroll resources for %s - will retry next lobby visit", Account.UnitName(UnitId))
 		return
 	end
 
-	-- no roll cap: keep going until Unique/kept trait lands or every source fails
 	local Rolls, GotUnique = 0, false
 	while true do
-		-- re-read live state before spending anything
 		Copy = TraitCopy(UnitId) or Copy
 		Current = UnitTraitList(Copy.Unit)
 		Hit = KeptTrait(Current)
@@ -3116,8 +2801,6 @@ function Lobby.AutoRollTraits(UnitId)
 		local Ok, Result = SpendTraitReroll(Source, Uuid)
 		local Landed = Ok and Result ~= false
 		if Landed then
-			-- a reroll only counts when the traits changed OR the resource
-			-- actually dropped by the full cost; otherwise the server refused it
 			local Changed = false
 			local Deadline = os.clock() + Config.TraitChangeTimeout
 			repeat
@@ -3134,7 +2817,7 @@ function Lobby.AutoRollTraits(UnitId)
 			Exhausted[Source] = true
 			Log("trait reroll via %s did not land (%d left, needs %d) - trying next source",
 				Source, BeforeLeft, Cost)
-			continue -- move on to limited remnants / next configured source
+			continue
 		end
 
 		Rolls += 1
@@ -3158,28 +2841,17 @@ function Lobby.AutoRollTraits(UnitId)
 		rolls = Rolls,
 	}
 	if Hit then
-		Record.doneAt = os.time() -- only stop future visits when it landed
+		Record.doneAt = os.time()
 	end
 	State.TraitRoll[UnitId] = Record
 	SaveState()
 	Log("traits for %s: %s (%d roll(s), unique=%s%s)", Account.UnitName(UnitId),
 		table.concat(Record.traits, ", "), Rolls, tostring(GotUnique),
 		Hit and "" or " - will retry next lobby visit")
-	-- the compass unit can arrive with the traits rolled (hunt path) or gain
-	-- Unique here; re-equip now so the freshly rolled unit actually plays
 	Lobby.EquipTeam()
 end
 
 
--- ============================================================================
--- unit stats - exact stat math from unit_stats.lua
--- ============================================================================
--- Card damage scales COMPOUND by 1.0226738909276452 per level (the exact
--- value the game's UnitServiceCore.calculate_level_base_multiplier returns at
--- Lv100). A linear +2.27%/level is wrong at high levels: Lv54 needs x3.28.
--- Trait bonuses come from Traits.effects tiers and are ADDED, then multiplied
--- with the potency/speed/range IVs. The level MUST come from the game's own
--- calculate_level: the log curve in unit_stats.lua is an approximation.
 local LEVEL_DAMAGE_GROWTH = 1.0226738909276452
 
 local function LevelFromXp(Xp)
@@ -3200,7 +2872,6 @@ local function LevelFromXp(Xp)
 	if Level then
 		return Level
 	end
-	-- fallback only if the game module is unavailable
 	local Growth = tonumber(GameplaySettings.XP_MULTIPLIER) or 1.5
 	return math.max(1, math.floor(math.log(Xp / 100) / math.log(Growth)) + 1)
 end
@@ -3224,7 +2895,6 @@ local function TraitBonuses(Unit)
 	return Totals
 end
 
--- Card stats for an owned unit, matching unit_stats.lua Dump().
 local function CardStats(Unit)
 	if type(Unit) ~= "table" then
 		return { Damage = 0, Cooldown = 0, Range = 0, Dps = 0, Level = 1 }
@@ -3253,12 +2923,6 @@ local function CardStats(Unit)
 	}
 end
 
--- ============================================================================
--- auto sell - keep equipped + locked + one copy of team/compass units,
--- sell every other level-1 unit so the inventory (cap 100) never overflows
--- ============================================================================
--- profile.collection.owned_units carry `xp`, not `level`. Use the same
--- xp -> level curve as unit_stats.lua so auto sell and equip agree.
 local function UnitLevelOf(Unit)
 	if type(Unit) ~= "table" then
 		return 1
@@ -3288,7 +2952,6 @@ function Lobby.AutoSell()
 		Equipped[tostring(Uuid)] = true
 	end
 
-	-- unit ids we always keep one copy of
 	local KeepIds = {}
 	local Compass = Account.CompassUnit()
 	if Compass then
@@ -3307,7 +2970,7 @@ function Lobby.AutoSell()
 			local Rarity = type(Def) == "table" and type(Def.rarity) == "string"
 				and Def.rarity:lower() or ""
 			if PROTECTED_RARITIES[Rarity] then
-				continue -- never sell Mythic/Secret units
+				continue
 			end
 			if UnitLevelOf(Unit) > 1 or Unit._locked == true or Equipped[UuidString] then
 				if Id and KeepIds[Id] then
@@ -3338,13 +3001,6 @@ function Lobby.AutoSell()
 	LogT("Sell", "%d -> %d units", Before, After)
 end
 
--- ============================================================================
--- compass / summon / hunt
--- ============================================================================
--- The pick is spent only while the compass ITEM is in the inventory. That count
--- lives in profile.inventory.normal_items - the same table the remnant rerolls
--- read - so the lookup below is identical. The visible summon GUI slot stays
--- the confirmation that the pick actually landed.
 local function CompassSlot()
 	local Gui = PlayerGui:FindFirstChild("SummonGUI")
 	local Frames = Gui and Gui:FindFirstChild("BannerFrames")
@@ -3370,14 +3026,10 @@ local function WaitForCompassGui(Timeout)
 	return CompassUsedInGui()
 end
 
--- Done when the pick became an owned unit OR the profile already holds that
--- pick. The compass item in inventory alone means it is still pending.
 local function CompassDone()
 	return CompassUnitOwned() or CompassPickSet()
 end
 
--- Same inventory shape TraitResources() uses for star remnants:
--- profile.inventory.normal_items[itemId] = count.
 local function HasCompassItem()
 	local P = Account.Profile()
 	local Items = type(P.inventory) == "table"
@@ -3386,8 +3038,6 @@ local function HasCompassItem()
 	return (tonumber(Items[Config.CompassId]) or 0) > 0
 end
 
--- The GUI slot confirms the pick; the inventory item is the trigger to spend
--- it. Kept for callers that pass Force, but the item check decides now.
 local function CompassItemCount()
 	local P = Account.Profile()
 	local Items = type(P.inventory) == "table"
@@ -3401,9 +3051,6 @@ function Lobby.UseCompass(Force)
 	if not Pick then
 		return false
 	end
-	-- Only the profile pick matching our configured unit counts as done. The
-	-- GUI slot alone is NOT enough: the compass item stays in inventory even
-	-- after a pick, so that slot cannot tell us when to re-pick a new unit.
 	if CompassPickSet() then
 		return true
 	end
@@ -3417,10 +3064,6 @@ function Lobby.UseCompass(Force)
 		return false
 	end
 
-	-- The pick reply can land before the summon GUI slot replicates. Retry the
-	-- pick within this same lobby visit and also accept the item disappearing
-	-- as proof the server spent it, so the first summon is never deferred just
-	-- because the GUI was slow.
 	for Attempt = 1, 4 do
 		Log("compass -> %s (try %d)", Account.UnitName(Pick), Attempt)
 		local Ok, Result = Util.Call(5, function()
@@ -3433,8 +3076,6 @@ function Lobby.UseCompass(Force)
 				Log("compass replied: %s", Result)
 			end
 			if Result ~= false then
-				-- verify against the profile pick, not just the GUI slot: the
-				-- slot can stay visible from an older pick
 				local ConfirmEnd = os.clock() + 4
 				while os.clock() < ConfirmEnd and not CompassPickSet() do
 					task.wait(0.2)
@@ -3455,8 +3096,6 @@ Lobby.Compass = function()
 	return Lobby.UseCompass(false)
 end
 
--- The hatch result and the collection replicate after the buy_from_banner
--- remote returns, so sell only once the new units are actually visible.
 local function HatchFingerprint()
 	local Stats = Account.Profile()._hatched_unit_stats or {}
 	local Parts = {}
@@ -3483,15 +3122,11 @@ local function WaitForSummonCollection(HatchBefore, CountBefore)
 	return Changed
 end
 
--- Hunting runs its own sell after each batch; the one-time summon must NOT
--- sell here, because Lobby.Run equips the team first and only then filters.
 local function SellAfterSummon(HatchBefore, CountBefore)
 	WaitForSummonCollection(HatchBefore, CountBefore)
 	Lobby.AutoSell()
 end
 
--- Summon only while the collection cannot fill the 6 team slots. The owned
--- unit count is the ledger, so no saved file is needed to remember this.
 local SUMMON_MIN_UNITS = 6
 
 function Lobby.SummonOnce()
@@ -3503,8 +3138,6 @@ function Lobby.SummonOnce()
 		LogT("Summon", "%d units owned - slots filled, skipping summon", Count)
 		return
 	end
-	-- The compass pick must be used before the summon. Bootstrap retries the
-	-- pick in this same visit; only defer if the item is still unconsumed.
 	if Account.CompassUnit() and HasCompassItem() and not CompassDone() then
 		Log("compass not used yet - deferring the first summon to the next planner tick")
 		return
@@ -3528,16 +3161,12 @@ function Lobby.SummonOnce()
 	until Account.Gems() < Before or os.clock() >= Deadline
 	if Account.Gems() < Before then
 		LogT("Summon", "10x done on %s", Config.SummonBanner)
-		-- wait for the pulled units, then let Bootstrap equip before selling
 		WaitForSummonCollection(HatchBefore, CountBefore)
 	else
 		Log("10x was ignored - will retry next visit")
 	end
 end
 
--- True when the compass unit is owned, traits are not settled, and we still
--- have a resource that can pay for a reroll. Used to block story/infinite/
--- challenges until the roll is done.
 function Lobby.NeedTraitRoll()
 	if not AutoTraitEnabled() then
 		return false
@@ -3558,8 +3187,6 @@ function Lobby.HuntTarget()
 	return Account.CompassUnit()
 end
 
--- Exact time from the server clock (no grace window). Challenges reset at
--- XX:00 and XX:30. Hunting uses the 01-50 window (or configured overrides).
 local LastHuntTimeLog = 0
 local function ServerMinute()
 	local Ok, Server = pcall(function()
@@ -3569,15 +3196,11 @@ local function ServerMinute()
 	return math.floor(Now % 3600 / 60), math.floor(Now / 3600) % 24
 end
 
--- Challenges reset at :00 and :30 only. This decides when a running match
--- must leave so the lobby can queue the new daily / normal challenge.
 local function ResetMinuteOk()
 	local Minute = ServerMinute()
 	return Minute == 0 or Minute == 30
 end
 
--- Hunting is allowed from minute 01 through 50. The XX:51 -> XX:00 window
--- is reserved (no hunting). Fixed window — no per-minute overrides.
 local function HuntTimeOk()
 	local Minute, Hour = ServerMinute()
 	if Minute >= 1 and Minute <= 50 then
@@ -3614,11 +3237,9 @@ function Lobby.Hunt()
 	while Rolls < Config.MaxHuntRolls do
 		if Account.HasUnit(Target) then
 			LogT("Hunt", "got %s after %d roll(s)", Account.UnitName(Target), Rolls)
-			-- HasUnit can match the hatch ledger before the collection copies
-			-- over; wait for replication first so the roll actually runs.
 			SellAfterSummon(LastHatch, LastCount)
 			if Lobby.CanRollTraits() then
-				Lobby.AutoRollTraits(Target) -- roll for Unique as soon as it drops
+				Lobby.AutoRollTraits(Target)
 			end
 			return true
 		end
@@ -3634,7 +3255,6 @@ function Lobby.Hunt()
 		until Account.Gems() < Before or Account.HasUnit(Target) or os.clock() >= Deadline
 		if Account.Gems() < Before then
 			Rolls += 1
-			-- sell after EVERY batch, not only when the compass unit finally drops
 			SellAfterSummon(LastHatch, LastCount)
 			LastHatch, LastCount = HatchFingerprint(), OwnedCount()
 		else
@@ -3645,13 +3265,7 @@ function Lobby.Hunt()
 	return false
 end
 
--- ============================================================================
--- team
--- ============================================================================
--- All scoring uses CardStats() above, ported from unit_stats.lua.
 
--- Equip-best ranking: card DPS from unit_stats.lua, with range as a tiny
--- tie-breaker. Shiny is cosmetic; rarity/stat_luck are not damage stats.
 local function ScoreUnit(Unit)
 	local Card = CardStats(Unit)
 	return Card.Dps + Card.Range * 0.000001
@@ -3686,9 +3300,6 @@ local function IsFarm(UnitId)
 	return false
 end
 
--- Buff/support units (e.g. Windsong, Commander) buff other units rather than
--- dealing damage themselves. They are upgraded LAST, only once every other
--- placed unit is fully upgraded.
 local BuffCache = {}
 local function IsBuffUnit(UnitId)
 	if BuffCache[UnitId] == nil then
@@ -3733,15 +3344,11 @@ function Lobby.EquipTeam()
 		end
 	end
 
-	-- 1) compass unit first (slot 1) if owned
 	local Compass = Account.CompassUnit()
 	if Compass and Account.HasUnit(Compass) then
 		Add(Compass)
 	end
 
-	-- 2) configured Team units next, in order (only if owned). Combat team
-	--    units take priority over best units for their slots; farm team units
-	--    are left for the farm step so they always sort to the end.
 	if type(Config.Team) == "table" then
 		for _, Id in ipairs(Config.Team) do
 			if not IsFarm(Account.UnitId(Id)) then
@@ -3750,8 +3357,6 @@ function Lobby.EquipTeam()
 		end
 	end
 
-	-- 3) reserve slots at the end for every owned farm, so farms always get
-	--    equipped. Combat units fill the remaining slots (left to right).
 	local OwnedFarms = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
 		if type(Unit) == "table" and type(Unit.unit_id) == "string" and IsFarm(Unit.unit_id) then
@@ -3777,7 +3382,6 @@ function Lobby.EquipTeam()
 		Add(Entry.Id)
 	end
 
-	-- 4) farms fill the reserved slots at the end (right side), best farm first
 	local FarmRanked = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
 		if type(Unit) == "table" and type(Unit.unit_id) == "string" and not Used[Unit.unit_id] and IsFarm(Unit.unit_id) then
@@ -3794,7 +3398,6 @@ function Lobby.EquipTeam()
 		Add(Entry.Id)
 	end
 
-	-- Slot order left-to-right: compass, then Team/best units, then farms.
 	table.sort(Want, function(A, B)
 		if A.Farm ~= B.Farm then
 			return not A.Farm
@@ -3807,8 +3410,6 @@ function Lobby.EquipTeam()
 		Target[Entry.Uuid] = Slot
 	end
 
-	-- already correct? leave it alone (no unequip flicker). The game only
-	-- fills slots left-to-right, so the slot positions must match too.
 	local function SlotMap()
 		local Map = {}
 		for Slot, Uuid in pairs(Account.Collection().equipped_units or {}) do
@@ -3849,9 +3450,6 @@ function Lobby.EquipTeam()
 		task.wait(0.3)
 	end
 
-	-- equip in slot order (1 left -> 6 right). equip_unit takes the UUID only;
-	-- the server fills the first empty slot, so equipping in order puts the
-	-- compass in slot 1, best units after, farms at the end.
 	for Slot, Entry in ipairs(Want) do
 		local Uuid = Entry.Uuid
 		if not EquippedSet()[Uuid] then
@@ -3860,7 +3458,6 @@ function Lobby.EquipTeam()
 		end
 	end
 
-	-- wait for the replicated equipment state before declaring the slots full
 	local VerifyDeadline = os.clock() + 8
 	while os.clock() < VerifyDeadline do
 		local Now = SlotMap()
@@ -3883,15 +3480,8 @@ function Lobby.EquipTeam()
 end
 
 
--- ============================================================================
--- joining
--- ============================================================================
-Lobby.Skip = {} -- lobby templates that refused the lock
+Lobby.Skip = {}
 
--- Only templates physically inside workspace._LOBBIES.Story may be joined.
--- more_lobby_params also lists challenge/event/portal templates that reuse the
--- same names, so filtering by name alone is not enough - use the Story folder
--- itself as the source of truth.
 local function StoryTemplateNames()
 	local Set = {}
 	local Root = workspace:FindFirstChild("_LOBBIES")
@@ -3929,7 +3519,6 @@ local function LobbyCandidates(LevelId)
 	for Name, Data in pairs((LobbyServiceClient and LobbyServiceClient.more_lobby_params) or {}) do
 		if Story[Name] and not Lobby.Skip[Name] then
 			local Bound = type(Data) == "table" and type(Data._level_data) == "table" and Data._level_data.id
-			-- prefer a template already bound to this level, else any free one
 			local Rank = (Bound == LevelId) and 1 or 2
 			List[#List + 1] = { Name = Name, Rank = Rank }
 		end
@@ -4047,7 +3636,6 @@ local function JoinSolo(LevelId, Difficulty, SkipWorld)
 			LobbyServiceClient.map_item_id = nil
 		end
 		task.wait(0.5)
-		-- story skipper: jump straight to the last act (acts 1-5 skipped)
 		if SkipWorld then
 			local _, Sent = Util.Invoke("lobby_world_skip", SkipWorld)
 			if not Sent then
@@ -4058,16 +3646,12 @@ local function JoinSolo(LevelId, Difficulty, SkipWorld)
 			task.wait(0.5)
 		end
 		Log("locking %s in %s (%s, try %d)", LevelId, LobbyId, Difficulty, Attempt)
-		-- third arg is the "friends only / private lock" flag: the game expects
-		-- true here (verified from the generated Cobalt call), false gets refused
 		if Util.Invoke("request_lock_level", LobbyId, LevelId, true, Difficulty) then
 			if LobbyServiceClient then
 				pcall(LobbyServiceClient.on_request_lock_level)
 			end
 			task.wait(0.4)
 			local Started = Util.Invoke("request_start_game", LobbyId)
-			-- the remote sometimes answers nil even when the server accepted
-			-- the start: the teleport itself is the proof
 			local WaitEnd = os.clock() + 3
 			while os.clock() < WaitEnd and Loader.IsLobby do
 				task.wait(0.2)
@@ -4080,7 +3664,6 @@ local function JoinSolo(LevelId, Difficulty, SkipWorld)
 		else
 			Log("lock refused - releasing the lobby and trying another one")
 		end
-		-- this template did not take the lock: blacklist it and get a fresh one
 		Lobby.Skip[LobbyId] = true
 		Util.Invoke("request_leave_lobby", LobbyId)
 		task.wait(1)
@@ -4122,7 +3705,6 @@ local function ClearedLevels()
 	return Set
 end
 
--- last act (act 6) of the world we skip acts 1-5 in
 function Lobby.Act6Stage()
 	local WorldId = Config.SkipWorld and tostring(Config.SkipWorld)
 		or (WorldLevelOrder.WORLD_ORDER and tostring(WorldLevelOrder.WORLD_ORDER[1]))
@@ -4143,8 +3725,6 @@ function Lobby.Act6Stage()
 	return StageOfWorld(WorldId, Act), WorldId, Act
 end
 
--- returns Joined, AlreadyCleared
--- returns Joined, AlreadyCleared
 function Lobby.JoinAct6()
 	local Stage, WorldId, Act = Lobby.Act6Stage()
 	if not Stage then
@@ -4165,9 +3745,6 @@ function Lobby.JoinAct6()
 	return Ok, false
 end
 
--- ============================================================================
--- challenges
--- ============================================================================
 function Lobby.ChallengeDefs()
 	return {
 		{
@@ -4189,9 +3766,6 @@ function Lobby.ChallengeDefs()
 	}
 end
 
--- The game keeps its own completion ledger on the profile. Combine it with
--- our saved State.Clear so a challenge finished in an earlier session is not
--- queued again, while a newly issued uuid is always treated as available.
 local function ChallengeCleared(Def, Uuid)
 	if not Uuid then
 		return false
@@ -4206,7 +3780,6 @@ local function ChallengeCleared(Def, Uuid)
 	return Last ~= nil and tostring(Last) == Uuid
 end
 
--- nil = nothing to join (cleared, unavailable, or level gated)
 function Lobby.ChallengeUuid(Def)
 	local Data, Ok = Util.Invoke(Def.Get)
 	if not Ok or type(Data) ~= "table" then
@@ -4216,8 +3789,6 @@ function Lobby.ChallengeUuid(Def)
 	if not Uuid then
 		return nil
 	end
-	-- the endpoint has no reliable "cleared" field, so the saved ledger is the
-	-- source of truth: Match.Finish records the uuid once that challenge ends
 	if Data.completed == true or Data.cleared == true or Data.already_completed == true
 		or Data.claimed == true or Data.already_claimed == true then
 		State.Clear[Def.Mode] = Uuid
@@ -4230,9 +3801,6 @@ function Lobby.ChallengeUuid(Def)
 	return Uuid
 end
 
--- Challenges = true joins them outright. With Challenges = false they are
--- only joined in challenges-only mode AFTER the compass UNIT is actually
--- owned — the compass pick alone must not enable them.
 local function ChallengesEnabled()
 	if Config.ChallengesOnlyAfterCompass then
 		local Compass = Account.CompassUnit()
@@ -4241,8 +3809,6 @@ local function ChallengesEnabled()
 	return Config.DoChallenges == true
 end
 
--- True only while a daily challenge is actually joinable and still pending.
--- Trait rolls wait for it so challenges are always cleared first.
 function Lobby.DailyChallengePending()
 	if not ChallengesEnabled() then
 		return false
@@ -4259,12 +3825,10 @@ function Lobby.DailyChallengePending()
 	return false
 end
 
--- Trait rolls are gated on the daily challenge being done.
 function Lobby.CanRollTraits()
 	return Lobby.NeedTraitRoll() and not Lobby.DailyChallengePending()
 end
 
--- exact challenge slot from the server clock - no grace window
 function Lobby.Slot()
 	local Ok, Server = pcall(function()
 		return workspace:GetServerTimeNow()
@@ -4273,9 +3837,6 @@ function Lobby.Slot()
 	return math.floor(Now / 1800)
 end
 
--- How long to wait for MatchmakingUI to confirm our map after requesting.
--- request_matchmaking replies before the client enables the UI, so an
--- immediate Queued()/QueueMap() check races and always looks like "not queued".
 local QUEUE_CONFIRM_TIMEOUT = 5
 
 function Lobby.JoinChallenge(Def, Uuid)
@@ -4298,7 +3859,6 @@ function Lobby.JoinChallenge(Def, Uuid)
 	for Attempt = 1, Config.MatchmakingRetries do
 		Log("queueing %s (%d/%d)", Def.Label, Attempt, Config.MatchmakingRetries)
 		Util.Invoke("request_matchmaking", Def.LevelId)
-		-- give the client time to show the queue before deciding we failed
 		local ConfirmEnd = os.clock() + QUEUE_CONFIRM_TIMEOUT
 		while os.clock() < ConfirmEnd do
 			if Lobby.Queued() and Lobby.QueueMap() == Def.Map then
@@ -4322,13 +3882,6 @@ function Lobby.JoinChallenge(Def, Uuid)
 	return false
 end
 
--- ============================================================================
--- planner
--- ============================================================================
--- returns Def, Uuid, Reachable. Only the remote reply + our saved ledger decide
--- whether a challenge is still pending.
--- Daily is first in ChallengeDefs(), so it is always tried before normal.
--- Both are only queued while their current uuid is still pending.
 local function PickChallenge(Level)
 	local Reachable = false
 	for _, Def in ipairs(Lobby.ChallengeDefs()) do
@@ -4357,17 +3910,11 @@ function Lobby.Plan()
 	Log("level %d | gems %d | hunt %s", Level, Account.Gems(),
 		State.HuntDone and "done" or "pending")
 
-	-- compass acquisition: group join -> Code UI compass code -> handle the
-	-- group/favorite prompt. Once the pick is an owned unit the item is gone and
-	-- the code cannot be redeemed again, so that also counts as done.
-	-- a pick that differs from the configured unit can only be changed while a
-	-- compass item exists, so never block the planner when the item is gone
 	if not HasCompassInInventory() and not CompassPickSet() and not CompassUnitOwned() then
 		GroupAndFavorite()
 		return "social"
 	end
 
-	-- while hunting or trait rerolling, do nothing else at all
 	if Lobby.NeedHunt() then
 		if Lobby.Hunt() then
 			Lobby.EquipTeam()
@@ -4392,28 +3939,20 @@ function Lobby.Plan()
 		end
 	end
 
-	-- Story level grind ALWAYS runs until TargetLevel, even when the compass
-	-- unit was already obtained early. Owning the compass only affects the
-	-- endgame (Infinite), never the story leveling loop.
 	if Level < Config.TargetLevel then
 		return Lobby.JoinStory() and "joined" or "idle"
 	end
 
-	-- At/above TargetLevel. Daily/normal challenges already ran above.
-	-- Full-clear act 6 first: the world skipper jumps acts 1-5, then we clear
-	-- act 6 and leave.
 	if Config.SkipStory then
 		local Joined, AlreadyCleared = Lobby.JoinAct6()
 		if Joined then
 			return "joined"
 		end
 		if not AlreadyCleared then
-			return "idle" -- skip/join failed: retry, never skip straight to Infinite
+			return "idle"
 		end
 	end
 
-	-- Infinite loop: skipped once the compass unit is owned. The compass was
-	-- the endgame goal, so there is no reason to run Infinite afterwards.
 	if Config.DoInfinite then
 		local CompassUnit = Account.CompassUnit()
 		if CompassUnit and Account.HasUnit(CompassUnit) then
@@ -4432,7 +3971,6 @@ function Lobby.Wait()
 				Log("queue timed out after %ds - leaving matchmaking", Config.QueueTimeout)
 				Util.Invoke("leave_matchmaking")
 				task.wait(Config.MatchmakingCooldown)
-				-- requeue the same pending challenge after the cooldown
 				local Def = PickChallenge(Account.Level())
 				if not Def then
 					return
@@ -4448,20 +3986,16 @@ function Lobby.Wait()
 	end
 end
 
--- wait until the lobby has actually finished loading before doing anything
 function Lobby.WaitReady()
 	Log("waiting for the lobby to load")
-	-- 1) wait for the session / profile to replicate
 	if not Account.WaitSession(60) then
 		LogT("Lobby", "stuck loading: session never replicated")
 		return false, "session"
 	end
-	-- 2) wait for the owned unit collection
 	if not Account.WaitCollection(30) then
 		LogT("Lobby", "stuck loading: collection never replicated")
 		return false, "collection"
 	end
-	-- 3) wait for _LOBBIES and the lobby template list to appear
 	local Deadline = os.clock() + 30
 	while os.clock() < Deadline do
 		if workspace:FindFirstChild("_LOBBIES")
@@ -4479,16 +4013,11 @@ function Lobby.WaitReady()
 		LogT("Lobby", "stuck loading: _LOBBIES / lobby templates never appeared")
 		return false, "lobbies"
 	end
-	-- let the game finish spawning lobby parts and GUIs
 	task.wait(5)
 	LogT("Lobby", "ready")
 	return true, nil
 end
 
--- Bootstrap is retried by the planner loop until every one-time step has
--- actually landed. Run() used to do these steps once and then fall through to
--- story/challenges even when the compass pick or the first summon failed,
--- which is why the first summon only happened on a LATER lobby visit.
 local BootstrapDone = false
 local EquipDone = false
 local SellDone = false
@@ -4500,8 +4029,6 @@ function Lobby.Bootstrap()
 	if BootstrapDone then
 		return true
 	end
-	-- 1) acquire the compass item (group + code) if it has not landed yet;
-	-- an owned unit or an already-chosen pick means it is done
 	if Config.JoinGroup and not HasCompassItem()
 		and not CompassPickSet() and not CompassUnitOwned() then
 		SocialAttempts += 1
@@ -4514,7 +4041,6 @@ function Lobby.Bootstrap()
 			end
 		end
 	end
-	-- 2) spend the compass item as soon as it is in the inventory
 	if HasCompassItem() and not CompassDone() then
 		CompassAttempts += 1
 		Lobby.UseCompass(true)
@@ -4527,10 +4053,7 @@ function Lobby.Bootstrap()
 			end
 		end
 	end
-	-- 3) one 10x while the collection has fewer than 6 units; with 6+ owned
-	-- this is a no-op and the existing units are just equipped below
 	Lobby.SummonOnce()
-	-- 4) equip the full team BEFORE selling, so a new unit is never sold first
 	if Config.EquipTeam and not EquipDone then
 		EquipAttempts += 1
 		EquipDone = Lobby.EquipTeam() == true
@@ -4538,7 +4061,7 @@ function Lobby.Bootstrap()
 			if EquipAttempts >= 5 then
 				LogT("Team", "slots still not full - skipping sell")
 				EquipDone = true
-				SellDone = true -- never sell an incomplete team
+				SellDone = true
 			else
 				LogT("Team", "slots not full (try %d) - retrying", EquipAttempts)
 				return false
@@ -4551,7 +4074,6 @@ function Lobby.Bootstrap()
 		Lobby.AutoSell()
 		SellDone = true
 	end
-	-- 5) traits on the compass unit, only after the daily challenge is cleared
 	local CompassUnit = Account.CompassUnit()
 	if CompassUnit and Lobby.CanRollTraits() then
 		Lobby.AutoRollTraits(CompassUnit)
@@ -4571,8 +4093,6 @@ function Lobby.Run()
 		end)
 		return
 	end
-	-- Cobalt-generated handshake: fire as soon as the lobby is fully loaded,
-	-- before touching any other endpoint (settings, codes, group, etc).
 	do
 		local Root = ReplicatedStorage:FindFirstChild("endpoints")
 		local Events = Root and Root:FindFirstChild("client_to_server")
@@ -4586,34 +4106,29 @@ function Lobby.Run()
 			end
 		end
 	end
-	GameSettings.Ensure("Lobby") -- before the first summon so quick_summon applies
+	GameSettings.Ensure("Lobby")
 	local LastSettings = os.clock()
 	if Config.StatsOverlay then
-		UI.Overlay() -- full stats dashboard in the lobby too
+		UI.Overlay()
 	end
 
-	GroupAndFavorite() -- join group + favorite game before claiming codes
+	GroupAndFavorite()
 	Lobby.RedeemCodes()
 	Lobby.Claims()
-	Lobby.Bootstrap() -- compass -> summon -> equip -> sell -> traits
+	Lobby.Bootstrap()
 
-	-- Watchdog: if we've been in the lobby for JoinTimeout without ever
-	-- starting a match (stuck loading, bootstrap failing, planner idle),
-	-- teleport to this place to start over on a fresh server.
 	Lobby.EnteredAt = os.clock()
 	Lobby.LastJoinAttempt = 0
 	task.spawn(function()
 		while Loader.IsLobby do
 			local Now = os.clock()
 			if not Env.AAKaitunStop then
-				-- no match started at all within the timeout
 				if Now - Lobby.EnteredAt >= Config.JoinTimeout then
 					LogT("Lobby", "stuck in lobby for %ds with no match - rejoining place",
 						Config.JoinTimeout)
 					RejoinThisPlace()
 					return
 				end
-				-- a join was attempted but never landed
 				if Lobby.LastJoinAttempt > 0
 					and Now - Lobby.LastJoinAttempt >= Config.JoinTimeout then
 					LogT("Lobby", "no match joined in %ds - rejoining place", Config.JoinTimeout)
@@ -4635,8 +4150,6 @@ function Lobby.Run()
 			Log("stop flag set - exiting")
 			return
 		end
-		-- never start story/challenges until compass, first summon, team and
-		-- sell are really done; retry in this same lobby visit if they failed
 		if not Lobby.Bootstrap() then
 			task.wait(2)
 			continue
@@ -4655,9 +4168,6 @@ function Lobby.Run()
 end
 
 
--- ============================================================================
--- match: data helpers
--- ============================================================================
 Match.Core = nil
 Match.Paths = nil
 Match.Grid = nil
@@ -4669,7 +4179,7 @@ Match.Circles = {}
 Match.Priority = {}
 Match.Rank = {}
 Match.Slots = {}
-Match.Caps = {}   -- uuid -> real spawn cap resolved from the game UI
+Match.Caps = {}
 Match.Need = true
 Match.LastScan = -100
 Match.LastMapId = nil
@@ -4697,7 +4207,6 @@ local function DpsOf(Def)
 	return Cooldown > 0 and Damage / Cooldown or Damage
 end
 
--- upgrade[] holds partial stat deltas: every level has to be merged in order
 local function StatsAt(UnitId, Level)
 	local Def = Units[UnitId]
 	if type(Def) ~= "table" then
@@ -4721,7 +4230,6 @@ local function StatsAt(UnitId, Level)
 	return Merged
 end
 
--- summons inherit the summoner's damage scaled by damage_ratio
 local function SummonDps(Stats, AttackId)
 	local Attack = Attacks[AttackId]
 	if type(Attack) ~= "table" or type(Attack.spawn_unit) ~= "table" then
@@ -4795,8 +4303,6 @@ function Match.CanPlaceOn(UnitId, Kind)
 	return (Def.hill_unit == true) == (Kind == "hill")
 end
 
--- The game's live cost multiplier (High Cost challenges etc). This is the
--- ONLY source of truth for how much a place/upgrade actually costs.
 local function CostScale()
 	local Data = workspace:FindFirstChild("_DATA")
 	local Mods = Data and Data:FindFirstChild("GameModifiers")
@@ -4821,18 +4327,12 @@ local function NextUpgradeCost(UnitId, Level)
 	return Cost and Cost * CostScale() or nil
 end
 
--- ============================================================================
--- match: the units we placed
--- ============================================================================
 local function StatValue(Model, Name)
 	local Stats = Model:FindFirstChild("_stats")
 	local Value = Stats and Stats:FindFirstChild(Name)
 	return Value and Value:IsA("ValueBase") and Value.Value or nil
 end
 
--- Strict ownership. An explicit owner value must match us; without one, only
--- a UUID present in OUR collection counts. Never plan/upgrade another player's
--- unit or a stray model that merely happens to be tagged "player_units".
 local function IsOurs(Model)
 	local Stats = Model:FindFirstChild("_stats")
 	local Owner = Stats and Stats:FindFirstChild("player")
@@ -4879,10 +4379,6 @@ function Match.Models()
 	return Out
 end
 
--- Occupancy is NOT the same as planning. Every placed unit blocks the nodes
--- under its _hitbox - other players' units included, plus copies that have
--- not replicated into our collection yet. Match.Models() above stays strict
--- so we still never count, cap or upgrade somebody else's unit.
 function Match.OccupancyModels()
 	local Out, Seen = {}, {}
 	local function Add(Model)
@@ -4904,9 +4400,6 @@ function Match.OccupancyModels()
 	return Out
 end
 
--- The replicated money stat lags the server. Reserve every spend we fire and
--- subtract it from affordability until the balance actually drops, so two
--- actions in a row can never be sent against the same money.
 Match.Pending = {}
 Match.LastAction = 0
 
@@ -4922,10 +4415,6 @@ function Match.Money()
 	local Now = os.clock()
 	local Pending = Match.Pending
 	if #Pending > 0 then
-		-- Clear reservations only when the balance has dropped by the SUM of
-		-- every reserved spend. The old check cleared them on ANY drop, so two
-		-- fast upgrades both cleared after the first one landed and the bot
-		-- kept spending money it no longer had.
 		local Baseline, Total = Pending[1].Before, 0
 		for _, Spend in ipairs(Pending) do
 			Total += Spend.Cost
@@ -4943,8 +4432,6 @@ function Match.Money()
 	return math.max(0, Raw - Held)
 end
 
--- Called immediately before firing a spend: reserves the cost and starts the
--- ActionDelay window for ALL actions (place and upgrade share this throttle).
 local function Reserve(Cost)
 	Match.Pending[#Match.Pending + 1] = {
 		Cost = Cost,
@@ -4954,9 +4441,6 @@ local function Reserve(Cost)
 	Match.LastAction = os.clock()
 end
 
--- ============================================================================
--- match: priority (which unit to place / upgrade first)
--- ============================================================================
 local function EquippedSlots()
 	local List = {}
 	for Slot, Uuid in pairs(Account.Collection().equipped_units or {}) do
@@ -4980,7 +4464,7 @@ function Match.BuildPriority()
 	local Owned = Account.Collection().owned_units or {}
 	for _, Entry in ipairs(EquippedSlots()) do
 		if type(Owned[Entry.Uuid]) ~= "table" then
-			continue -- only equipped units we actually own
+			continue
 		end
 		local UnitId = UnitIdForUuid(Entry.Uuid)
 		if UnitId and Units[UnitId] then
@@ -4989,7 +4473,6 @@ function Match.BuildPriority()
 			if Farm then
 				Score = tonumber((StatsAt(UnitId, MaxLevel(UnitId)) or {}).farm_amount) or 0
 			else
-				-- same verified card stats used for equip-best ranking
 				local Card = CardStats(Owned[Entry.Uuid])
 				Score = Card.Dps * Card.Range
 			end
@@ -5004,7 +4487,7 @@ function Match.BuildPriority()
 	end
 	table.sort(List, function(A, B)
 		if A.Farm ~= B.Farm then
-			return not A.Farm -- combat first, farms last
+			return not A.Farm
 		end
 		if A.Tier ~= B.Tier then
 			return A.Tier > B.Tier
@@ -5020,7 +4503,6 @@ function Match.BuildPriority()
 	end
 end
 
--- equipped UUID -> spawn_units GUI slot (needs the unique trait check)
 function Match.RefreshSlots()
 	local Slots = {}
 	local Gui = PlayerGui:FindFirstChild("spawn_units")
@@ -5040,10 +4522,6 @@ function Match.RefreshSlots()
 	Match.Slots = Slots
 end
 
--- The spawn GUI only shows the true cap while that slot is selected (the
--- unselected placeholder is meaningless). Select each slot briefly, confirm
--- the game's selected unit_id matches, cache the "current/max" cap, then
--- deselect with Q so no unit stays selected after the scan.
 function Match.DiscoverCaps()
 	local GuiService = game:GetService("GuiService")
 	local VIM = game:GetService("VirtualInputManager")
@@ -5060,8 +4538,6 @@ function Match.DiscoverCaps()
 		return type(Name) == "string" and tostring(Name):lower() == tostring(Now):lower()
 	end
 
-	-- Q is the game's "deselect unit" key. Clearing GuiService.SelectedObject
-	-- only drops UI focus; it leaves the unit selected in-game.
 	local function Deselect()
 		pcall(function()
 			VIM:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
@@ -5078,7 +4554,6 @@ function Match.DiscoverCaps()
 			and (type(DataDef) ~= "table" or type(DataDef.spawn_cap) ~= "number") then
 			local UnitId = UnitIdHere
 			local Selected = false
-			-- same select-and-press technique the group joiner uses
 			pcall(function()
 				Slot.Selectable = true
 				GuiService.SelectedObject = Slot
@@ -5113,10 +4588,9 @@ function Match.DiscoverCaps()
 				Failed[#Failed + 1] = tostring(UnitId) .. " [" .. tostring(Uuid):sub(1, 8)
 					.. "] unit_id=" .. tostring(Match.Grid and Match.Grid.unit_id)
 			end
-			Deselect() -- unselect this unit before moving on to the next slot
+			Deselect()
 		end
 	end
-	-- leave nothing selected once cap reading is finished
 	pcall(function()
 		GuiService.SelectedObject = nil
 	end)
@@ -5126,11 +4600,9 @@ function Match.DiscoverCaps()
 		#Failed > 0 and (" | failed: " .. table.concat(Failed, ", ")) or "")
 end
 
--- spawn_cap, except the `unique` trait icon forces exactly one copy
 function Match.SpawnCap(UnitId, Uuid)
 	local Slot = Uuid and Match.Slots[Uuid] or nil
 	if Slot then
-		-- the unique-trait icon forces exactly one copy
 		local Main = Slot:FindFirstChild("Main")
 		local Icons = Main and Main:FindFirstChild("TraitIcons")
 		local Unique = Icons and Icons:FindFirstChild("unique")
@@ -5138,9 +4610,6 @@ function Match.SpawnCap(UnitId, Uuid)
 			return 1
 		end
 	end
-	-- authoritative cap lives in the unit data (Units[id].spawn_cap); this was
-	-- verified against the game UI for every equipped unit. Only units whose
-	-- data has no spawn_cap field fall back to the UI value resolved once.
 	local Def = Units[UnitId]
 	local DataCap = type(Def) == "table" and Def.spawn_cap or nil
 	if type(DataCap) == "number" then
@@ -5152,21 +4621,15 @@ function Match.SpawnCap(UnitId, Uuid)
 	return nil
 end
 
--- A few units (Commander/erwin, Windsong/wendy) have a GLOBAL spawn cap:
--- the value applies to EVERY copy on the field, including copies other
--- players placed. Their own spawn_cap happens to be the same number, but the
--- counting scope is different, so it is handled separately below.
 function Match.GlobalCapOf(UnitId)
 	local Def = Units[UnitId]
 	local Cap = type(Def) == "table" and Def.global_spawn_cap or nil
 	return type(Cap) == "number" and Cap or nil
 end
 
--- Count every placed copy of each unit, regardless of who placed it.
 function Match.AllCounts()
 	local Counts = {}
 	for _, Model in ipairs(Match.OccupancyModels()) do
-		-- summons belong to a placed parent, they are not placements
 		local UnitId = not IsSummon(Model) and Match.UnitIdOf(Model) or nil
 		if UnitId then
 			Counts[UnitId] = (Counts[UnitId] or 0) + 1
@@ -5203,8 +4666,6 @@ function Match.UnitIdOf(Model)
 		Id = UnitIdForUuid(tostring(Uuid))
 	end
 	if not Id then
-		-- other players' models are not in our collection, so resolve their
-		-- id from the replicated _stats values instead of the uuid
 		local Raw = StatValue(Model, "id") or StatValue(Model, "unit_id")
 		if type(Raw) == "string" then
 			Id = Units[Raw] and Raw or Account.UnitId(Raw)
@@ -5220,9 +4681,6 @@ function Match.UnitIdOf(Model)
 end
 
 
--- ============================================================================
--- match: lane geometry
--- ============================================================================
 function Match.GetPaths()
 	local Out = {}
 	local Cache = Match.Paths and Match.Paths.PATH_CACHE
@@ -5315,8 +4773,6 @@ local function NearRoad(Position, RoadParts)
 	return false
 end
 
--- `_bounds` lives in ReplicatedStorage; GetPartsInPart cannot see it there, so
--- it is moved under workspace for the probe and put back afterwards
 local ProbeSize = Vector3.new(0.05, 2.7, 0.05)
 local function BlockProbe(Positions)
 	local Bounds = ReplicatedStorage:FindFirstChild("_bounds")
@@ -5483,7 +4939,6 @@ function Match.Rescan()
 end
 
 function Match.Scan()
-	-- scan once when nodes are missing; no retry counters
 	if not (Match.Need or #Match.Nodes == 0) then
 		return
 	end
@@ -5497,12 +4952,6 @@ function Match.Scan()
 	end
 end
 
--- ============================================================================
--- match: occupancy
--- ============================================================================
--- A placed unit blocks the nodes under its _hitbox. The hitbox is a cylinder
--- whose Y/Z sizes are the diameters, so a simple XZ radius is accurate enough
--- at this node spacing and much cheaper than oriented-box maths.
 function Match.CirclesNow()
 	local Out = {}
 	local function Add(Model)
@@ -5560,7 +5009,7 @@ function Match.RefreshOccupied()
 		end
 	end
 	for Node in pairs(Occupied) do
-		Match.Claims[Node] = nil -- the unit owns the spot now
+		Match.Claims[Node] = nil
 	end
 	Match.Occupied = Occupied
 end
@@ -5578,11 +5027,6 @@ function Match.NearestNode(Position)
 end
 
 
--- ============================================================================
--- match: placing / upgrading
--- ============================================================================
--- Throttled "why" logging: explains skips once every 5s per reason instead of
--- flooding the console every tick.
 local LastWhy = {}
 local function Why(Key, Format, ...)
 	local Now = os.clock()
@@ -5592,9 +5036,6 @@ local function Why(Key, Format, ...)
 	end
 end
 
--- Copies of the same equipped unit SHARE a uuid, but the game's
--- upgrade_unit_ingame remote takes the exact MODEL instance. The fixed _hitbox
--- position is unique per placed copy, so it is the reliable copy identity.
 local function ShortId(Uuid)
 	return tostring(Uuid or "?"):sub(1, 8)
 end
@@ -5632,7 +5073,6 @@ function Match.PickNode(UnitId, Farm)
 				if Farm then
 					Score = -Node.Dist + (Node.FarmZone and 25 or 0)
 				elseif Node.PathDist > Range then
-					-- cannot reach the lane from here: only worth it if nothing else
 					Score = -1000 - (Node.PathDist - Range) * 10 - Node.Dist * 0.1
 				else
 					Score = -Node.Dist - Node.PathDist * 0.25
@@ -5700,8 +5140,6 @@ function Match.TryPlace(Entry)
 	Reserve(Cost)
 	local Before = #Match.Models()
 	local Ok, Result = Util.Call(10, InvokeServer, "spawn_unit", Entry.Uuid, Cf)
-	-- spawn_unit answers nil on SUCCESS (the model appearing is the proof).
-	-- A rejection is logged and the tick ends; the next tick re-reads live state.
 	if not Ok or Result == false then
 		Why("reject:place:" .. Entry.UnitId, "place %s: server rejected (ok=%s, result=%s)",
 			Tag, tostring(Ok), tostring(Result))
@@ -5727,16 +5165,12 @@ function Match.TryPlace(Entry)
 	return true
 end
 
--- No queue of skipped candidates: pick the FIRST affordable entry from the
--- already-prioritised list, attempt it once, and let the next tick re-plan.
 function Match.PlaceTick()
 	local Counts, Combat = Match.Counts()
 	local AllCounts = Match.AllCounts()
-	-- no global farm cap: each farm is limited only by its own spawn_cap
 	local FarmsAllowed = Combat >= Config.MinCombatFirst
 	local Money = Match.Money() or 0
 	for _, Entry in ipairs(Match.Priority) do
-		-- global-cap units count EVERY copy on the field (other players too)
 		local GlobalCap = Match.GlobalCapOf(Entry.UnitId)
 		local Cap = GlobalCap or Match.SpawnCap(Entry.UnitId, Entry.Uuid)
 		local Used = GlobalCap and (AllCounts[Entry.UnitId] or 0)
@@ -5751,8 +5185,6 @@ function Match.PlaceTick()
 	return false
 end
 
--- Order so the LOWEST level copy goes first, but interleave unit ids: three
--- copies of luffy must not be upgraded back-to-back before naruto gets a turn.
 local function OrderUpgradeCandidates(Candidates)
 	local Pending = {}
 	for Index, Candidate in ipairs(Candidates) do
@@ -5766,7 +5198,6 @@ local function OrderUpgradeCandidates(Candidates)
 			local Best = BestIndex and Pending[BestIndex]
 			local Picked = Picks[Candidate.UnitId] or 0
 			local BestPicked = Best and (Picks[Best.UnitId] or 0) or 0
-			-- non-buff units always come before buff units
 			if Best then
 				local CBuff, BBuff = IsBuffUnit(Candidate.UnitId), IsBuffUnit(Best.UnitId)
 				if CBuff ~= BBuff then
@@ -5792,8 +5223,6 @@ local function OrderUpgradeCandidates(Candidates)
 	return Ordered
 end
 
--- Pick ONE affordable copy per tick, no queue of skipped units. The position
--- key keeps each copy unique even when copies share the same uuid.
 function Match.UpgradeTick()
 	if not Match.CanAct() then
 		return 0
@@ -5803,7 +5232,7 @@ function Match.UpgradeTick()
 	for _, Model in ipairs(Match.Models()) do
 		local Uuid = StatValue(Model, "uuid")
 		if Uuid and type(Owned[tostring(Uuid)]) ~= "table" then
-			continue -- never spend on a model we do not own
+			continue
 		end
 		local UnitId = Match.UnitIdOf(Model)
 		local Level = tonumber(StatValue(Model, "upgrade"))
@@ -5824,7 +5253,6 @@ function Match.UpgradeTick()
 	local Money = Match.Money() or 0
 	local Chosen, ChosenCost, ChosenLevel
 	for _, Entry in ipairs(OrderUpgradeCandidates(Candidates)) do
-		-- buff units are only upgraded once nothing else can be upgraded
 		if IsBuffUnit(Entry.UnitId) and Chosen and not IsBuffUnit(Chosen.UnitId) then
 			break
 		end
@@ -5835,11 +5263,11 @@ function Match.UpgradeTick()
 				and NextUpgradeCost(Entry.UnitId, LiveLevel) or nil
 			if Cost and Money >= Cost then
 				if IsBuffUnit(Entry.UnitId) and Chosen then
-					break -- keep the non-buff pick
+					break
 				end
 				Chosen, ChosenCost, ChosenLevel = Entry, Cost, LiveLevel
 				if not IsBuffUnit(Entry.UnitId) then
-					break -- a non-buff unit is always the best pick
+					break
 				end
 			end
 		end
@@ -5847,8 +5275,6 @@ function Match.UpgradeTick()
 	if not Chosen then
 		return 0
 	end
-	-- re-check immediately before spending: money can replicate down between
-	-- picking the candidate and firing the remote
 	if (Match.Money() or 0) < ChosenCost then
 		Why("money:up", "upgrade %s: balance dropped below %d - skipped",
 			Chosen.UnitId, ChosenCost)
@@ -5919,9 +5345,6 @@ function Match.Tick()
 	Match.UpgradeTick()
 end
 
--- ============================================================================
--- match: flags, votes, end of match
--- ============================================================================
 local function DataFlag(Name)
 	local Data = workspace:FindFirstChild("_DATA")
 	local Flag = Data and Data:FindFirstChild(Name)
@@ -5953,9 +5376,6 @@ Match.VoteStartFired = false
 Match.VoteSkipFired = false
 Match.VoteStartNext = 0
 
--- Called both from Match.Votes and from a dedicated 0.1s voter in Match.Run.
--- The popup guard is unchanged: only fire while the real VoteStart UI is
--- visible and its VotingFinished flag says voting is still open.
 local function VoteStartTick()
 	if not Config.VoteStart then
 		return
@@ -5996,12 +5416,6 @@ function Match.Votes()
 	end
 end
 
--- The lobby stamps State.Current before teleporting, but State is in-memory
--- only: SaveState/LoadState are no-ops and the whole script is re-fetched over
--- HTTP on every teleport. A fresh match therefore always has State.Current ==
--- nil. Blindly defaulting to "story" there made act 6 vote-lose at wave 6
--- forever, so it was never cleared and Infinite was never reached. Recover the
--- run kind from the level we are actually playing instead.
 function Match.RunKind()
 	local Saved = State.Current
 	if type(Saved) == "table" and Saved.Kind then
@@ -6012,9 +5426,6 @@ function Match.RunKind()
 	if Gamemode == "challenge" then
 		return "challenge"
 	end
-	-- the game's own gamemode values (verified in srcref): "challenge",
-	-- "infinite", "infinite_tower", "raid", "story". Act 6 is "story" like any
-	-- other act, so it still needs the level-id check below.
 	if Gamemode == "infinite" or Gamemode == "infinite_tower" then
 		return "infinite"
 	end
@@ -6044,7 +5455,6 @@ function Match.Decide()
 		LogT("End", "act 6 cleared -> leave")
 		return "leave"
 	end
-	-- hunt window reached during the match (or still due now): leave to hunt
 	if Match.HuntSeen or Lobby.NeedHunt() then
 		LogT("End", "hunt window reached -> leave to lobby")
 		return "leave"
@@ -6057,10 +5467,6 @@ function Match.Decide()
 		LogT("End", "target level reached -> leave")
 		return "leave"
 	end
-	-- Once the compass unit is owned AND the target level is reached, never
-	-- replay a loop match (the Infinite endgame is skipped after the compass).
-	-- Below the target level the story grind still replays so leveling keeps
-	-- going even with the compass owned.
 	if Account.Level() >= Config.TargetLevel then
 		local CompassUnit = Account.CompassUnit()
 		if CompassUnit and Account.HasUnit(CompassUnit) then
@@ -6068,9 +5474,6 @@ function Match.Decide()
 			return "leave"
 		end
 	end
-	-- reset minute hit during this match, or the 30-min slot changed while
-	-- playing: leave at the end instead of replaying so the lobby can queue
-	-- the new challenges.
 	if ChallengesEnabled() and Account.Level() >= Config.NormalChallengeLevel
 		and (Match.ResetSeen or ResetMinuteOk() or Lobby.Slot() > (Match.StartSlot or 0)) then
 		LogT("End", "challenge reset reached during match -> leave to queue")
@@ -6081,9 +5484,6 @@ function Match.Decide()
 end
 
 function Match.Finish()
-	-- the game's get_*_challenge response has no dependable cleared flag, so
-	-- record the uuid here (same ledger the old one-click script used) to stop
-	-- re-queuing the same daily/normal challenge on later lobby visits
 	local Current = State.Current
 	if Current and Current.Kind == "challenge" and Current.Mode and Current.Uuid then
 		State.Clear[Current.Mode] = Current.Uuid
@@ -6114,14 +5514,12 @@ function Match.Run()
 	LogT("Match", "entered match mode | kind=%s level=%s",
 		tostring(Match.RunKind()), tostring(Loader.LevelData and Loader.LevelData.id))
 	if Config.FpsBoost then
-		Fps.Apply() -- optimizer runs in matches only, never in the lobby
+		Fps.Apply()
 	end
 	Match.Init()
 	Match.Settings()
 	GameSettings.Ensure("Match")
 	local LastSettings = os.clock()
-	-- the spawn GUI is built asynchronously: wait for the slots before trying
-	-- to read caps, and retry until they resolve (or the match is well underway)
 	task.spawn(function()
 		for Attempt = 1, 12 do
 			Match.RefreshSlots()
@@ -6138,9 +5536,6 @@ function Match.Run()
 		UI.Overlay()
 	end
 
-	-- The main loop ticks at 0.4s; vote-start needs 0.1s while the popup is
-	-- visible. A dedicated voter is safe because VoteStartTick keeps the same
-	-- UI / VotingFinished guard as before.
 	if Config.VoteStart then
 		task.spawn(function()
 			while not Env.AAKaitunStop do
@@ -6150,19 +5545,12 @@ function Match.Run()
 		end)
 	end
 
-	-- State.Current is in-memory only and does NOT survive the teleport (the
-	-- script is re-fetched over HTTP). The run kind is recovered from the level
-	-- itself on every check - see Match.RunKind.
 	local Handled = false
 	local LoseVoted = false
 	local LastUi = 0
 	local WasActive = false
 	local WasFinished = false
-	-- a match that never actually starts (stuck on the loading/pregame screen)
-	-- must not hold the bot forever; leave back to the lobby after 5 minutes
 	local PreGameSince = os.clock()
-	-- remember if a reset/hunt window was hit DURING this match, so Decide can
-	-- leave at the end even if the minute has already passed by then
 	Match.ResetSeen = false
 	Match.HuntSeen = false
 	Match.StartSlot = Lobby.Slot()
@@ -6177,8 +5565,6 @@ function Match.Run()
 			Log("stop flag set - exiting")
 			return
 		end
-		-- votes must be watched during the pre-game screen too, otherwise the
-		-- game sits there for 30 seconds waiting for the start vote
 		pcall(Match.Votes)
 
 		if Match.Active() then
@@ -6193,17 +5579,12 @@ function Match.Run()
 				Match.HuntSeen = false
 				Match.StartSlot = Lobby.Slot()
 			end
-			-- flag reset/hunt windows reached while this match is running;
-			-- Decide will leave instead of replaying once the game finishes
 			if ResetMinuteOk() then
 				Match.ResetSeen = true
 			end
 			if Lobby.NeedHunt() then
 				Match.HuntSeen = true
 			end
-			-- act 6 is a full clear and challenges must be completed: never
-			-- vote lose there. The saved run kind is gone after the teleport,
-			-- so Match.RunKind re-derives it from the level being played.
 			local RunKind = Match.RunKind()
 			local Gamemode = Loader.LevelData and Loader.LevelData._gamemode
 			local IsChallenge = RunKind == "challenge" or Gamemode == "challenge"
@@ -6224,8 +5605,6 @@ function Match.Run()
 		else
 			WasActive = false
 			local Finished = Match.Finished()
-			-- another replay starts as soon as GameFinished clears; re-arm the
-			-- watchdog so a stuck next pre-game is watched too
 			if WasFinished and not Finished then
 				PreGameSince = os.clock()
 			end
@@ -6235,7 +5614,6 @@ function Match.Run()
 					Config.MatchIdleTimeout)
 				Util.Fire("teleport_back_to_lobby")
 				task.wait(2)
-				-- also force a place rejoin in case the remote did not move us
 				RejoinThisPlace()
 				return
 			end
@@ -6248,10 +5626,6 @@ function Match.Run()
 	end
 end
 
--- ============================================================================
--- entry
--- ============================================================================
--- handy for debugging / other scripts: getgenv().AAKaitun.State, .Match, ...
 Env.AAKaitun = {
 	Config = Config,
 	State = State,

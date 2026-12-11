@@ -1,13 +1,3 @@
--- Anime Adventures — Kaitun loader
--- Paste this into your executor (autoexec folder recommended).
--- Downloads the ONE hosted script (AnimeAdventuresKaitun.lua at repo root) from
--- GitHub and re-queues itself via queue_on_teleport so it survives
--- lobby -> match -> lobby teleports even without autoexec.
---
--- If the fetch fails (e.g. HTTP 503 from raw.githubusercontent.com), retry a
--- few times and then TeleportService:Teleport(game.PlaceId) so the queued
--- loader gets another chance.
-
 local TeleportService = game:GetService("TeleportService")
 
 local LOADER_URL = "https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/loader.lua"
@@ -19,11 +9,7 @@ if not game:IsLoaded() then
 	until game:IsLoaded()
 end
 
--- The hosted script reads AAKaitun_<Username>.json when getgenv().Kaitun is
--- missing, so the loader no longer blocks waiting for the user config.
 
--- queue the loader itself for the next server (with the same retry, since a
--- 503 can still be in progress when the teleport finishes)
 local QueueCode = ([[
 local L = "%s"
 local fn
@@ -44,7 +30,6 @@ pcall(function()
 	end
 end)
 
--- A transient 503 is common right after a teleport; retry before giving up.
 local function FetchScript()
 	local Last
 	for Attempt = 1, 3 do
