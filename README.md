@@ -72,14 +72,14 @@ getgenv().Kaitun = {
 	-- lobby chores -----------------------------------------------------------
 	RedeemCodes = true,
 	Codes = {                  -- { code, minimum level }
-		{ "2MILLIONFAVES", 20 }, { "SUMMERCOMEBACK", 20 },
-		{ "CELESTIALCOMPASSU21" }, { "AACOMEBACK", 10 },
-		{ "DUNGEONS" }, { "UPDATESOON5189" },
-		{ "APRILFOOLS", 20 }, { "MILLIONFAVES", 20 },
-		{ "2BILLIONAA", 50 }, { "NIGHTMAREARENA", 20 },
-		{ "SORRY4SHUTDOWN", 20 },
+		{ "SUMMERCOMEBACK", 20 }, { "CELESTIALCOMPASSU21" },
+		{ "AACOMEBACK", 10 }, { "UPDATESOON5189" },
+		{ "MILLIONFAVES", 20 }, { "NIGHTMAREARENA", 20 },
+		{ "SORRY4SHUTDOWN", 20 }, { "MATCHMAKINGFIX1226", 20 },
+		{ "HEAVENSSTADIUM", 20 },
 	},
-	Claims = true,             -- daily / missions / levels / quests / battlepass
+	Claims = true,             -- daily / missions / levels / quests /
+	                           -- christmas calendar / battlepass
 	AcceptMissions = true,
 	StatsOverlay = true,       -- the only UI: full black-screen stats panel in
 	                           -- lobby AND matches (no separate lobby status card)
@@ -123,6 +123,7 @@ Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`
 - **Match:** vote start, scan the lane once, place combat units then farms, upgrade by priority, auto-skip waves, vote lose at `LoseWave` in loop modes. Placement/upgrade fire **once per tick from live state** — no retry cooldowns. At the end: replay the loop, or leave when a challenge is due / target level reached / hunt due.
 - **Costs:** both spawn and upgrade prices are multiplied by `workspace._DATA.GameModifiers.player_cost_scale` (the live High Cost challenge modifier), so affordability checks use the real price.
 - **Traits:** once the compass unit is owned **and no daily challenge is pending**, spend tokens → star remnants → limited remnants until Unique (or another kept trait) lands or resources run out. The stats card shows a green `Yes` for Unique, otherwise the account's total trait reroll count in red. The black-screen background turns green while the compass unit has Unique.
+- **Christmas calendar:** while the `holiday2026` event runs, the daily day is claimed once an hour of play is banked and the account is level 10+ (`claim_christmas_calendar_reward`, no args; verified through the `login_calendar.holiday2026.days_claimed` ledger).
 - **Codes:** each code's minimum level is always enforced. Social-gated codes are saved in the config's `RedeemedCodes` table; normal codes are checked against the game profile's `redeemed_codes`. The codes panel on the stats screen updates **instantly** when a code is redeemed (green `Done` / red `Pending`, sorted redeemed-first).
 - **Team equip (left → right):** compass unit → combat units from `Team` (if owned) → best remaining combat units by DPS+range score → farm units in the reserved end slots. `equip_unit` takes only a UUID; the server fills slots left-to-right, so equipping in this order places them correctly.
 - **Stuck protection:** if the lobby never finishes loading (session/collection/lobbies), or no match starts within `JoinTimeout` (5 min), the script teleports back to the place to start fresh. A match that never starts within `MatchIdleTimeout` (5 min) is also left.
