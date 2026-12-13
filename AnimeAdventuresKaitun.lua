@@ -2529,6 +2529,63 @@ function Lobby.ClaimQuests()
 	end
 end
 
+function Lobby.ClaimChristmasCalendar()
+	local Cal = SafeLoad("load_data", "HolidayRewards")
+	if type(Cal) ~= "table" then
+		return
+	end
+	local StartT = tonumber(Cal._start)
+	local EndT = tonumber(Cal._end)
+	local PlaySeconds = tonumber(Cal._play_seconds) or 3600
+	local LevelReq = tonumber(Cal._player_level_requirement) or 10
+	local CalendarId = tostring(Cal._login_calendar_id or "holiday2026")
+	if not (StartT and EndT and type(Cal.rewards) == "table") then
+		return
+	end
+	local Now = workspace:GetServerTimeNow()
+	if Now < StartT or Now >= EndT then
+		return
+	end
+	if Account.Level() < LevelReq then
+		return
+	end
+	local function State()
+		local Lc = (Account.Profile().login_calendar or {})[CalendarId]
+		if type(Lc) ~= "table" then
+			return nil
+		end
+		local Play = Lc.play or {}
+		return {
+			Day = math.floor((workspace:GetServerTimeNow() - StartT) / 86400) + 1,
+			Seconds = tonumber(Play.s) or 0,
+			Claimed = Lc.days_claimed or {},
+			Count = Util.Count(Lc.days_claimed or {}),
+		}
+	end
+	local S = State()
+	if not S then
+		return
+	end
+	local Day = S.Day
+	if not (Cal.rewards[Day] or Cal.rewards[tostring(Day)]) then
+		return
+	end
+	if S.Claimed[Day] or S.Claimed[tostring(Day)] then
+		return
+	end
+	if S.Seconds < PlaySeconds then
+		return
+	end
+	LogT("Calendar", "christmas day %d claimable - invoking", Day)
+	Util.Invoke("claim_christmas_calendar_reward")
+	if Util.Changed(function()
+		local Fresh = State()
+		return Fresh and Fresh.Count or 0
+	end, S.Count, 3) then
+		Log("christmas calendar day %d claimed", Day)
+	end
+end
+
 function Lobby.ClaimBattlepass()
 	local Defs = SafeLoad("load_data", "BattlePass")
 	local Data = Account.Profile().battlepass_data
@@ -2577,7 +2634,9 @@ function Lobby.Claims()
 	if not Config.Claims then
 		return
 	end
-	for _, Step in ipairs({ Lobby.ClaimDaily, Lobby.ClaimMissions, Lobby.ClaimLevels, Lobby.ClaimQuests, Lobby.ClaimBattlepass }) do
+	for _, Step in ipairs(
+		{ Lobby.ClaimDaily, Lobby.ClaimMissions, Lobby.ClaimLevels, Lobby.ClaimQuests, Lobby.ClaimChristmasCalendar, Lobby.ClaimBattlepass }
+	) do
 		local Ok, Err = pcall(Step)
 		if not Ok then
 			Log("claim error: %s", tostring(Err))
