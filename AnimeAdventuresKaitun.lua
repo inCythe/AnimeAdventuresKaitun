@@ -137,6 +137,7 @@ local Config = {
 		{ "NIGHTMAREARENA", 20 },
 		{ "SORRY4SHUTDOWN", 20 },
 		{ "MATCHMAKINGFIX1226", 20 },
+		{ "HEAVENSSTADIUM", 20 },
 	},
 	Claims = true,
 	AcceptMissions = true,
