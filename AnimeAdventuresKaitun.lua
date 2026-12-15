@@ -167,6 +167,7 @@ local Config = {
 	ChallengesOnlyAfterCompass = false,
 	MatchmakingRetries = 4,
 	MatchmakingCooldown = 20,
+	ChallengeFailLimit = 3,
 	QueueTimeout = 300,
 	MatchIdleTimeout = 300,
 	JoinTimeout = 300,
@@ -341,6 +342,9 @@ local function ApplyUserConfig(User)
 	if User.ChallengesOnlyAfterCompass ~= nil then
 		Config.ChallengesOnlyAfterCompass = User.ChallengesOnlyAfterCompass and true or false
 	end
+	if Num(User.ChallengeFailLimit) then
+		Config.ChallengeFailLimit = math.max(1, math.floor(Num(User.ChallengeFailLimit)))
+	end
 	if User.FpsBoost ~= nil then Config.FpsBoost = User.FpsBoost and true or false end
 	if User.StatsOverlay ~= nil then
 		Config.StatsOverlay = User.StatsOverlay and true or false
@@ -444,6 +448,8 @@ local State = {
 	TraitRoll = {},
 	BlackScreen = true,
 	Current = nil,
+	ChallengeFails = 0,
+	ChallengesSkippedSlot = nil,
 }
 
 local function SaveState() end
@@ -3861,11 +3867,19 @@ function Lobby.ChallengeUuid(Def)
 end
 
 local function ChallengesEnabled()
+	if Config.DoChallenges ~= true then
+		return false
+	end
+	-- repeated join failures: sit challenges out for this 30-minute slot so
+	-- story / infinite keep running instead of the loop blocking on them
+	if State.ChallengesSkippedSlot ~= nil and State.ChallengesSkippedSlot == Lobby.Slot() then
+		return false
+	end
 	if Config.ChallengesOnlyAfterCompass then
 		local Compass = Account.CompassUnit()
 		return Compass ~= nil and Account.HasUnit(Compass)
 	end
-	return Config.DoChallenges == true
+	return true
 end
 
 function Lobby.DailyChallengePending()
@@ -3922,6 +3936,8 @@ function Lobby.JoinChallenge(Def, Uuid)
 		while os.clock() < ConfirmEnd do
 			if Lobby.Queued() and Lobby.QueueMap() == Def.Map then
 				Log("queued for %s", Def.Label)
+				State.ChallengeFails = 0
+				SaveState()
 				return true
 			end
 			task.wait(0.2)
@@ -3937,6 +3953,16 @@ function Lobby.JoinChallenge(Def, Uuid)
 	end
 	Log("could not queue %s", Def.Label)
 	State.Current = nil
+	State.ChallengeFails = (tonumber(State.ChallengeFails) or 0) + 1
+	local ChallengeLimit = tonumber(Config.ChallengeFailLimit) or 3
+	if State.ChallengeFails >= ChallengeLimit then
+		State.ChallengesSkippedSlot = Lobby.Slot()
+		State.ChallengeFails = 0
+		Log(
+			"challenges failed %d time(s) - skipping them until the next rotation and continuing with story / infinite",
+			ChallengeLimit
+		)
+	end
 	SaveState()
 	return false
 end
