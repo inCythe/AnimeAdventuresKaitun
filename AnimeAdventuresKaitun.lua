@@ -380,6 +380,41 @@ function Webhook.MarkNotified(Key)
 	end
 end
 
+function Webhook.ShouldSend(Key)
+	local G = LiveGenv()
+	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
+		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
+	if type(Cfg) ~= "table" then
+		Cfg = {}
+		Env.Kaitun = Cfg
+	end
+	if type(Cfg.Notified) ~= "table" then
+		Cfg.Notified = {}
+	end
+	if Cfg.Notified[Key] == true then
+		Webhook.Notified[Key] = true
+		return false
+	end
+	if Webhook.Notified[Key] == true then
+		Cfg.Notified[Key] = true
+		pcall(WriteConfigFile, true)
+		return false
+	end
+	local FileCfg = ReadConfigFile()
+	if type(FileCfg) == "table" and type(FileCfg.Notified) == "table" and FileCfg.Notified[Key] == true then
+		Cfg.Notified[Key] = true
+		Webhook.Notified[Key] = true
+		return false
+	end
+	Cfg.Notified[Key] = true
+	Webhook.Notified[Key] = true
+	pcall(WriteConfigFile, true)
+	if type(RefreshTeleportConfig) == "function" then
+		pcall(RefreshTeleportConfig)
+	end
+	return true
+end
+
 local User = type(Env.Kaitun) == "table" and Env.Kaitun or ReadConfigFile()
 if type(Env.Kaitun) == "table" then
 	LogT("Config", "using getgenv().Kaitun (CompassUnit=%s); overwriting %s",
@@ -3296,8 +3331,7 @@ function Lobby.AutoRollTraits(UnitId)
 	SaveState()
 	if Hit then
 		local Key = (Hit.id == "unique" and "unique:" or "trait:") .. tostring(UnitId) .. ":" .. tostring(Hit.id)
-		if not Webhook.WasNotified(Key) then
-			Webhook.MarkNotified(Key)
+		if Webhook.ShouldSend(Key) then
 			Webhook.Trait(UnitId, Hit, Rolls, TraitCounts)
 		end
 	end
@@ -3682,10 +3716,9 @@ end
 
 function Webhook.HuntUnit(Target, Rolls, Spent)
 	local Key = "hunt:" .. tostring(Target)
-	if Webhook.WasNotified(Key) then
+	if not Webhook.ShouldSend(Key) then
 		return
 	end
-	Webhook.MarkNotified(Key)
 	local Name = Account.UnitName(Target)
 	Webhook.Embed("HuntUnit", ("**GOT %s**"):format(tostring(Name):upper()), 0xF1C40F, {
 		{
@@ -3757,8 +3790,7 @@ function Webhook.Check()
 	local Level = Account.Level()
 	if Level >= Config.TargetLevel then
 		local Key = "level:" .. tostring(math.floor(Config.TargetLevel))
-		if not Webhook.WasNotified(Key) then
-			Webhook.MarkNotified(Key)
+		if Webhook.ShouldSend(Key) then
 			Webhook.Embed("TargetLevel", "**TARGET LEVEL REACHED**", 0x3498DB, {
 				{ name = "Target Level", value = ("`Lv %d`"):format(math.floor(Config.TargetLevel)), inline = true },
 			}, { Ping = true })
@@ -3768,8 +3800,7 @@ function Webhook.Check()
 	local Goal = math.max(math.floor(tonumber(Config.HuntFrom) or 0), 1)
 	if Gems >= Goal then
 		local Key = "gems:" .. tostring(Goal)
-		if not Webhook.WasNotified(Key) then
-			Webhook.MarkNotified(Key)
+		if Webhook.ShouldSend(Key) then
 			Webhook.Embed("TargetGems", "**TARGET GEMS REACHED**", 0x3498DB, {
 				{
 					name = "Roll At Gems",
@@ -3782,8 +3813,7 @@ function Webhook.Check()
 	local Target = Lobby.HuntTarget()
 	if Target and Account.HasUnit(Target) then
 		local Key = "hunt:" .. tostring(Target)
-		if not Webhook.WasNotified(Key) then
-			Webhook.MarkNotified(Key)
+		if Webhook.ShouldSend(Key) then
 			local Name = Account.UnitName(Target)
 			Webhook.Embed("HuntUnit", ("**GOT %s**"):format(tostring(Name):upper()), 0xF1C40F, {
 				{ name = "Hunt Unit", value = ("`%s`"):format(Name), inline = true },
