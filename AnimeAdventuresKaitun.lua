@@ -231,6 +231,7 @@ local Config = {
 	WebhookEvents = {
 		Unique = true,
 		DesiredTrait = true,
+		FailedTrait = true,
 		TargetLevel = true,
 		TargetGems = true,
 		HuntUnit = true,
@@ -675,6 +676,7 @@ local State = {
 	Current = nil,
 	ChallengeFails = 0,
 	ChallengesSkippedSlot = nil,
+	DailySkippedSlot = nil,
 }
 
 local function SaveState() end
@@ -3312,6 +3314,38 @@ function Webhook.Trait(UnitId, Hit, Rolls, TraitCounts)
 	})
 end
 
+function Webhook.TraitFail(UnitId, Rolls, TraitCounts)
+	local Lookup = TraitLookup()
+	local Wanted = {}
+	local HasCustom = false
+	for _, Name in ipairs(Config.TraitKeep or {}) do
+		local Id = (tostring(Name or ""):lower():gsub("^%s+", ""):gsub("%s+$", ""))
+		if Id ~= "" then
+			if Id ~= "unique" then
+				HasCustom = true
+			end
+			Wanted[#Wanted + 1] = Lookup[Id] or Id
+		end
+	end
+	if #Wanted == 0 then
+		Wanted[1] = "Unique"
+	end
+	local Title = HasCustom and "**NO DESIRED TRAIT**" or "**NO UNIQUE**"
+	local Fields = {
+		{
+			name = "Trait Result",
+			value = ("```\n%s\n```"):format(table.concat({
+				("Unit: %s"):format(Account.UnitName(UnitId)),
+				("Rolls: %d"):format(tonumber(Rolls) or 0),
+				("Wanted: %s"):format(table.concat(Wanted, ", ")),
+			}, "\n")),
+			inline = true,
+		},
+	}
+	Webhook.RolledFields(Fields, TraitCounts)
+	Webhook.Embed("FailedTrait", Title, 0xE74C3C, Fields, { Ping = true })
+end
+
 local function KeptTrait(List)
 	local Keep = { unique = true }
 	for _, Name in ipairs(Config.TraitKeep or {}) do
@@ -3520,6 +3554,9 @@ function Lobby.AutoRollTraits(UnitId)
 	Log("traits for %s: %s (%d roll(s), unique=%s%s)", Account.UnitName(UnitId),
 		table.concat(Record.traits, ", "), Rolls, tostring(GotUnique),
 		Hit and "" or " - will retry next lobby visit")
+	if not Hit and Rolls > 0 then
+		Webhook.TraitFail(UnitId, Rolls, TraitCounts)
+	end
 	Lobby.EquipTeam()
 end
 
@@ -4047,6 +4084,8 @@ function Webhook.Test(Kind)
 		local Lookup = TraitLookup()
 		local Label = Lookup[TraitId] or TraitId
 		Webhook.Trait(UnitId, { id = TraitId }, 1, { [Label] = 1 })
+	elseif Kind == "fail" or Kind == "failedtrait" then
+		Webhook.TraitFail(UnitId, 5, { Nimble = 4, Superior = 1 })
 	else
 		Webhook.Trait(UnitId, { id = "unique" }, 1, { Unique = 1 })
 	end
@@ -4607,6 +4646,9 @@ function Lobby.DailyChallengePending()
 	if not ChallengesEnabled() then
 		return false
 	end
+	if State.DailySkippedSlot ~= nil and State.DailySkippedSlot == Lobby.Slot() then
+		return false
+	end
 	local Level = Account.Level()
 	for _, Def in ipairs(Lobby.ChallengeDefs()) do
 		if Def.Mode == "daily" then
@@ -4620,7 +4662,7 @@ function Lobby.DailyChallengePending()
 end
 
 function Lobby.CanRollTraits()
-	return Lobby.NeedTraitRoll()
+	return Lobby.NeedTraitRoll() and not Lobby.DailyChallengePending()
 end
 
 function Lobby.Slot()
@@ -4674,6 +4716,10 @@ function Lobby.JoinChallenge(Def, Uuid)
 	end
 	Log("could not queue %s", Def.Label)
 	State.Current = nil
+	if Def.Mode == "daily" then
+		State.DailySkippedSlot = Lobby.Slot()
+		Log("daily challenge join failed - skipping daily until next rotation and rolling traits")
+	end
 	State.ChallengeFails = (tonumber(State.ChallengeFails) or 0) + 1
 	local ChallengeLimit = tonumber(Config.ChallengeFailLimit) or 3
 	if State.ChallengeFails >= ChallengeLimit then
@@ -4691,6 +4737,9 @@ end
 local function PickChallenge(Level)
 	local Reachable = false
 	for _, Def in ipairs(Lobby.ChallengeDefs()) do
+		if Def.Mode == "daily" and State.DailySkippedSlot ~= nil and State.DailySkippedSlot == Lobby.Slot() then
+			continue
+		end
 		if Level >= Def.MinLevel then
 			local Data, Ok = Util.Invoke(Def.Get)
 			if Ok and type(Data) == "table" then
