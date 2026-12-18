@@ -3247,24 +3247,7 @@ function Webhook.TraitLines(TraitCounts)
 	return Lines
 end
 
-function Webhook.Trait(UnitId, Hit, Rolls, TraitCounts)
-	local TraitId = NormTrait(Hit and Hit.id or "unique")
-	local IsUnique = TraitId == "unique"
-	local Lookup = TraitLookup()
-	local TraitName = Lookup[TraitId] or TraitId
-	local Title = IsUnique and "**GOT UNIQUE**" or ("**GOT %s**"):format(tostring(TraitName):upper())
-	local Color = IsUnique and 0x2ECC71 or 0xF1C40F
-	local Fields = {
-		{
-			name = "Trait Result",
-			value = ("```\n%s\n```"):format(table.concat({
-				("Unit: %s"):format(Account.UnitName(UnitId)),
-				("Rolls: %d"):format(Rolls),
-				("Trait: %s"):format(TraitName),
-			}, "\n")),
-			inline = true,
-		},
-	}
+function Webhook.RolledFields(Fields, TraitCounts)
 	local Lines = Webhook.TraitLines(TraitCounts)
 	local Chunk, Used, Total, Dropped = {}, 0, 0, 0
 	local RolledCount = 0
@@ -3302,6 +3285,27 @@ function Webhook.Trait(UnitId, Hit, Rolls, TraitCounts)
 			inline = false,
 		}
 	end
+end
+
+function Webhook.Trait(UnitId, Hit, Rolls, TraitCounts)
+	local TraitId = NormTrait(Hit and Hit.id or "unique")
+	local IsUnique = TraitId == "unique"
+	local Lookup = TraitLookup()
+	local TraitName = Lookup[TraitId] or TraitId
+	local Title = IsUnique and "**GOT UNIQUE**" or ("**GOT %s**"):format(tostring(TraitName):upper())
+	local Color = IsUnique and 0x2ECC71 or 0xF1C40F
+	local Fields = {
+		{
+			name = "Trait Result",
+			value = ("```\n%s\n```"):format(table.concat({
+				("Unit: %s"):format(Account.UnitName(UnitId)),
+				("Rolls: %d"):format(Rolls),
+				("Trait: %s"):format(TraitName),
+			}, "\n")),
+			inline = true,
+		},
+	}
+	Webhook.RolledFields(Fields, TraitCounts)
 	Webhook.Embed(IsUnique and "Unique" or "DesiredTrait", Title, Color, Fields, {
 		Ping = true,
 		Image = IsUnique and Webhook.Icon(Webhook.Icons.Unique) or nil,
@@ -3841,6 +3845,9 @@ function Lobby.NeedTraitRoll()
 	end
 	local UnitId = Account.CompassUnit()
 	if not UnitId or not Account.HasUnit(UnitId) then
+		return false
+	end
+	if Account.Level() < Config.TargetLevel then
 		return false
 	end
 	local Record = State.TraitRoll and State.TraitRoll[UnitId]
@@ -4613,7 +4620,7 @@ function Lobby.DailyChallengePending()
 end
 
 function Lobby.CanRollTraits()
-	return Lobby.NeedTraitRoll() and not Lobby.DailyChallengePending()
+	return Lobby.NeedTraitRoll()
 end
 
 function Lobby.Slot()
