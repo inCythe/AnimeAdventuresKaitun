@@ -27,19 +27,18 @@ The loader pulls the script from GitHub on every run and after every teleport. N
 
 ## Config persistence
 
-Only the `getgenv().Kaitun` table is written to disk — saved as:
+The config file is the **single source of truth**:
 
 ```
 AAKaitun_<Username>.json
 ```
 
-- On start, the **live `getgenv().Kaitun` wins** and is force-written to the file, so a stale JSON can never override a freshly-set autoexec config.
-- If there is no `getgenv().Kaitun` and no `AAKaitun_<Username>.json` yet, the script runs with its built-in defaults (and saves them to the file when the executor has file access).
+- The script reads its config only from that file (loaded into memory at start). `getgenv().Kaitun` is just an **input**: on start its user-facing keys are merged into the file config, so your autoexec edits still apply. `Notified` and `RedeemedCodes` are merged as a union of `true` values only — a stale/fresh getgenv table can never erase the webhook ledger.
+- If there is no file yet, the script starts from `{}` defaults and writes the file when the executor has file access.
 - On start every missing user-facing key is filled into the config with its default (`WebhookEvents`, `WebhookPingAll`, `RedeemedCodes`, …), and `Notified` gets an explicit slot for each event key (`level:<TargetLevel>`, `gems:<RollAtGems>`, `hunt:<unit>`, `unique:<unit>:unique`, `trait:<unit>:<trait>`) set to `false` until that event fires, then `true`.
-- The saved `RedeemedCodes` ledger is merged back into the live config before that write, so social-gated codes stay redeemed across re-executes and getgenv wipes.
-- The `Notified` ledger (webhook de-duplication keys) is stored in that file AND re-embedded into the queued teleport config whenever an event fires, so notifications are sent only once per event even across teleports without file access.
-- Any later `getgenv().Kaitun` change is synced to the file (poll every 3s, plus in the lobby/match loops).
-- Launching a second copy hands its config to the running one through the file + a marker stamp, then exits.
+- Any later `getgenv().Kaitun` change is detected (3s poll, JSON snapshot of the user-facing keys) and merged into the file; the script never mutates or trusts getgenv as a store.
+- Teleports: the file persists, so getgenv wipes are harmless. The queued teleport script carries a config snapshot only as a last-resort fallback when the file is missing.
+- Launching a second copy merges its getgenv user-facing keys into the file config (ledger preserved) and bumps a marker stamp; the running copy reloads the file.
 
 ## Full config (getgenv().Kaitun)
 
@@ -150,7 +149,7 @@ Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`
 - **Match:** vote start, scan the lane once, place combat units then farms, upgrade by priority, auto-skip waves, vote lose at `LoseWave` in loop modes. Placement/upgrade fire **once per tick from live state** — no retry cooldowns. At the end: replay the loop, or leave when a challenge is due / target level reached / hunt due.
 - **Costs:** both spawn and upgrade prices are multiplied by `workspace._DATA.GameModifiers.player_cost_scale` (the live High Cost challenge modifier), so affordability checks use the real price.
 - **Traits:** once the compass unit is owned **and no daily challenge is pending**, spend tokens → star remnants → limited remnants until Unique (or another kept trait) lands or resources run out. The stats card shows a green `Yes` for Unique, otherwise the account's total trait reroll count in red. The black-screen background turns into an animated rainbow (same colors as the rotating card borders) while the compass unit has Unique.
-- **Webhook notifications:** with `Webhook` set, the script posts a Discord embed (User spoiler-hidden, Level, Player Stats with plain stat names, event fields with fenced code blocks, footer `AA Kaitun · timestamp`) only on success events — Unique trait rolled, a kept `TraitKeep` trait rolled, `TargetLevel` reached, gems reaching `RollAtGems`, or the hunt/compass unit obtained. `WebhookPing` pings on every event (set `WebhookPingAll = false` to ping only on Unique); `WebhookEvents` disables individual events. Every send goes through one guard (`Webhook.ShouldSend`): it sends only when `Notified[key]` is not `true` in the live config (and file ledger), marks it `true` and saves the config + teleport snapshot before the webhook is queued, and re-saves (`Webhook.Commit`) right after sending (logging if the key could not be written to disk). Ledger entries live in `Notified` inside `AAKaitun_<Username>.json`. Test with `getgenv().AAKaitun.WebhookTest("unique" | "trait" | "level" | "gems" | "hunt")`.
+- **Webhook notifications:** with `Webhook` set, the script posts a Discord embed (User spoiler-hidden, Level, Player Stats with plain stat names, event fields with fenced code blocks, footer `AA Kaitun · timestamp`) only on success events — Unique trait rolled, a kept `TraitKeep` trait rolled, `TargetLevel` reached, gems reaching `RollAtGems`, or the hunt/compass unit obtained. `WebhookPing` pings on every event (set `WebhookPingAll = false` to ping only on Unique); `WebhookEvents` disables individual events. Every send goes through one guard (`Webhook.ShouldSend`): it checks the in-memory ledger loaded from the file, re-reads the file, and only sends when `Notified[key]` is not `true`; it then marks it `true`, writes the file + teleport snapshot before the webhook is queued, and re-saves (`Webhook.Commit`) right after sending. Ledger entries live in `Notified` inside `AAKaitun_<Username>.json`. Test with `getgenv().AAKaitun.WebhookTest("unique" | "trait" | "level" | "gems" | "hunt")`.
 - **Christmas calendar:** while the `holiday2026` event runs, the daily day is claimed once an hour of play is banked and the account is level 10+ (`claim_christmas_calendar_reward`, no args; verified through the `login_calendar.holiday2026.days_claimed` ledger).
 - **Codes:** each code's minimum level is always enforced. Social-gated codes are saved in the config's `RedeemedCodes` table; normal codes are checked against the game profile's `redeemed_codes`. The codes panel on the stats screen updates **instantly** when a code is redeemed (green `Done` / red `Pending`, sorted redeemed-first).
 - **Team equip (left → right):** compass unit → combat units from `Team` (if owned) → best remaining combat units by DPS+range score → farm units in the reserved end slots. `equip_unit` takes only a UUID; the server fills slots left-to-right, so equipping in this order places them correctly.

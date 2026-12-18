@@ -19,19 +19,65 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 local Env = (getgenv and getgenv()) or _G
 
 local ConfigFileName = "AAKaitun_" .. tostring(Player.Name) .. ".json"
+local Webhook = {}
+local User = {}
 
 if PlayerGui:FindFirstChild("AAKaitunRunning") then
 	pcall(function()
 		local G = type(getgenv) == "function" and getgenv() or nil
 		if type(G) == "table" and type(G.Kaitun) == "table"
 			and type(writefile) == "function" then
+			local Disk = {}
+			if type(isfile) == "function" and type(readfile) == "function" then
+				local OkOld, Old = pcall(function()
+					if isfile(ConfigFileName) then
+						return HttpService:JSONDecode(readfile(ConfigFileName))
+					end
+					return nil
+				end)
+				if OkOld and type(Old) == "table" then
+					Disk = Old
+				end
+			end
+			local Keys = {
+				"TargetLevel", "CompassUnit", "Team", "RollAtGems", "SaveGems",
+				"Challenges", "ChallengesOnlyAfterCompass", "ChallengeFailLimit",
+				"FpsBoost", "StatsOverlay", "AutoSell", "SkipCutscenes", "Summon",
+				"LoseWave", "AutoTrait", "TraitKeep", "TraitSources", "TraitMinResources",
+				"Webhook", "WebhookPing", "WebhookPingAll", "WebhookEvents",
+			}
+			for _, Key in ipairs(Keys) do
+				if G.Kaitun[Key] ~= nil then
+					Disk[Key] = G.Kaitun[Key]
+				end
+			end
+			if type(Disk.Notified) ~= "table" then
+				Disk.Notified = {}
+			end
+			if type(G.Kaitun.Notified) == "table" then
+				for Key, Flag in pairs(G.Kaitun.Notified) do
+					if Flag == true then
+						Disk.Notified[tostring(Key)] = true
+					end
+				end
+			end
+			if type(Disk.RedeemedCodes) ~= "table" then
+				Disk.RedeemedCodes = {}
+			end
+			if type(G.Kaitun.RedeemedCodes) == "table" then
+				for Code, Flag in pairs(G.Kaitun.RedeemedCodes) do
+					if Flag then
+						Disk.RedeemedCodes[tostring(Code):upper()] = true
+					end
+				end
+			end
 			local Ok, Json = pcall(function()
-				return HttpService:JSONEncode(G.Kaitun)
+				return HttpService:JSONEncode(Disk)
 			end)
 			if Ok then
 				writefile(ConfigFileName, Json)
 				PlayerGui.AAAKaitunRunning:SetAttribute("ConfigStamp", tick())
-				print("[AA Kaitun] duplicate instance - config handed to running copy, exiting")
+				print("[AA Kaitun] duplicate instance - config merged into " .. ConfigFileName)
 			end
 		end
 	end)
@@ -206,10 +252,6 @@ local function AutoTraitValue(Value)
 end
 
 local function AutoTraitEnabled()
-	local Live = Env.Kaitun
-	if type(Live) == "table" and Live.AutoTrait ~= nil then
-		return AutoTraitValue(Live.AutoTrait)
-	end
 	return Config.AutoTrait == true
 end
 
@@ -243,6 +285,101 @@ local function LiveGenv()
 	return Env
 end
 
+function EnsureUserTables(Cfg)
+	if type(Cfg) ~= "table" then
+		return
+	end
+	if type(Cfg.Notified) ~= "table" then
+		Cfg.Notified = {}
+	end
+	if type(Cfg.RedeemedCodes) ~= "table" then
+		Cfg.RedeemedCodes = {}
+	end
+end
+
+function GenvConfigKeys()
+	return {
+		"TargetLevel", "CompassUnit", "Team", "RollAtGems", "SaveGems",
+		"Challenges", "ChallengesOnlyAfterCompass", "ChallengeFailLimit",
+		"FpsBoost", "StatsOverlay", "AutoSell", "SkipCutscenes", "Summon",
+		"LoseWave", "AutoTrait", "TraitKeep", "TraitSources", "TraitMinResources",
+		"Webhook", "WebhookPing", "WebhookPingAll", "WebhookEvents",
+	}
+end
+
+function MergeGenvConfig(Disk, Genv)
+	if type(Disk) ~= "table" or type(Genv) ~= "table" then
+		return false
+	end
+	local Changed = false
+	local function SameValue(A, B)
+		if type(A) ~= type(B) then
+			return false
+		end
+		if type(A) ~= "table" then
+			return A == B
+		end
+		for K, V in pairs(A) do
+			if B[K] ~= V then
+				return false
+			end
+		end
+		for K, V in pairs(B) do
+			if A[K] ~= V then
+				return false
+			end
+		end
+		return true
+	end
+	for _, Key in ipairs(GenvConfigKeys()) do
+		local Value = Genv[Key]
+		if Value ~= nil and not SameValue(Disk[Key], Value) then
+			if type(Value) == "table" then
+				local Copy = {}
+				for K, V in pairs(Value) do
+					Copy[K] = V
+				end
+				Disk[Key] = Copy
+			else
+				Disk[Key] = Value
+			end
+			Changed = true
+		end
+	end
+	EnsureUserTables(Disk)
+	if type(Genv.Notified) == "table" then
+		for Key, Flag in pairs(Genv.Notified) do
+			if Flag == true and Disk.Notified[tostring(Key)] ~= true then
+				Disk.Notified[tostring(Key)] = true
+				Changed = true
+			end
+		end
+	end
+	if type(Genv.RedeemedCodes) == "table" then
+		for Code, Flag in pairs(Genv.RedeemedCodes) do
+			if Flag and Disk.RedeemedCodes[tostring(Code):upper()] ~= true then
+				Disk.RedeemedCodes[tostring(Code):upper()] = true
+				Changed = true
+			end
+		end
+	end
+	return Changed
+end
+
+function GenvConfigJson(Genv)
+	if type(Genv) ~= "table" then
+		return ""
+	end
+	local Pick = {}
+	for _, Key in ipairs(GenvConfigKeys()) do
+		Pick[Key] = Genv[Key]
+	end
+	local Ok, Json = pcall(function()
+		return HttpService:JSONEncode(Pick)
+	end)
+	return Ok and type(Json) == "string" and Json or ""
+end
+
 local function ConfigFileJson()
 	if type(isfile) ~= "function" or type(readfile) ~= "function" then
 		return nil
@@ -261,24 +398,21 @@ end
 
 local function WriteConfigFile(Force)
 	if type(writefile) ~= "function" then
-		return
+		return false
 	end
-	local G = LiveGenv()
-	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
-		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
-	if type(Cfg) ~= "table" then
-		return
+	if type(User) ~= "table" then
+		return false
 	end
 	local Ok, Json = pcall(function()
-		return HttpService:JSONEncode(Cfg)
+		return HttpService:JSONEncode(User)
 	end)
 	if not Ok then
 		LogT("Config", "encode failed: %s", tostring(Json))
-		return
+		return false
 	end
 	if not Force and Json == ConfigFileJson() then
 		LastConfigJson = Json
-		return
+		return true
 	end
 	local Written = pcall(function()
 		writefile(ConfigFile, Json)
@@ -286,9 +420,10 @@ local function WriteConfigFile(Force)
 	if Written then
 		LastConfigJson = Json
 		LogT("Config", "saved %s", ConfigFile)
-	else
-		LogT("Config", "could not write %s - check executor file access", ConfigFile)
+		return true
 	end
+	LogT("Config", "could not write %s - check executor file access", ConfigFile)
+	return false
 end
 
 local CodeRewarded = {}
@@ -297,120 +432,46 @@ local ForceUICodeRefresh = nil
 
 local function MarkCodeRewarded(Code)
 	CodeRewarded[Code] = true
-	local G = LiveGenv()
-	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
-		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
-	if type(Cfg) ~= "table" then
+	if type(User) ~= "table" then
 		return
 	end
-	if type(Cfg.RedeemedCodes) ~= "table" then
-		Cfg.RedeemedCodes = {}
+	if type(User.RedeemedCodes) ~= "table" then
+		User.RedeemedCodes = {}
 	end
-	Cfg.RedeemedCodes[Code] = true
+	User.RedeemedCodes[Code] = true
 	pcall(WriteConfigFile, true)
-end
-
-do
-	local FileCfg = ReadConfigFile()
-	if type(FileCfg) == "table" and type(FileCfg.RedeemedCodes) == "table"
-		and type(Env.Kaitun) == "table" then
-		if type(Env.Kaitun.RedeemedCodes) ~= "table" then
-			Env.Kaitun.RedeemedCodes = {}
-		end
-		for Code, Flag in pairs(FileCfg.RedeemedCodes) do
-			if Flag then
-				Env.Kaitun.RedeemedCodes[tostring(Code):upper()] = true
-			end
-		end
+	if type(RefreshTeleportConfig) == "function" then
+		pcall(RefreshTeleportConfig)
 	end
 end
 
-local Webhook = {}
 Webhook.Notified = {}
-do
-	local Sources = { ReadConfigFile(), type(Env.Kaitun) == "table" and Env.Kaitun or nil }
-	for _, Source in ipairs(Sources) do
-		if type(Source) == "table" and type(Source.Notified) == "table" then
-			for Key, Flag in pairs(Source.Notified) do
-				if Flag then
-					Webhook.Notified[tostring(Key)] = true
-				end
-			end
-		end
-	end
-	if type(Env.Kaitun) == "table" then
-		if type(Env.Kaitun.Notified) ~= "table" then
-			Env.Kaitun.Notified = {}
-		end
-		for Key in pairs(Webhook.Notified) do
-			Env.Kaitun.Notified[Key] = true
-		end
-	end
-end
+Webhook.AppliedGenv = nil
 
 function Webhook.WasNotified(Key)
-	if Webhook.Notified[Key] == true then
-		return true
-	end
-	local G = LiveGenv()
-	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
-		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
-	if type(Cfg) == "table" and type(Cfg.Notified) == "table" and Cfg.Notified[Key] == true then
-		Webhook.Notified[Key] = true
-		return true
-	end
-	return false
+	return type(User) == "table" and type(User.Notified) == "table" and User.Notified[Key] == true
 end
 
 function Webhook.MarkNotified(Key)
-	Webhook.Notified[Key] = true
-	local G = LiveGenv()
-	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
-		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
-	if type(Cfg) ~= "table" then
-		return
-	end
-	if type(Cfg.Notified) ~= "table" then
-		Cfg.Notified = {}
-	end
-	Cfg.Notified[Key] = true
-	pcall(WriteConfigFile, true)
-	if type(RefreshTeleportConfig) == "function" then
-		pcall(RefreshTeleportConfig)
-	end
+	return Webhook.Persist(Key)
 end
 
 function Webhook.Persist(Key)
-	Webhook.Notified[Key] = true
-	local G = LiveGenv()
-	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
-		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
-	if type(Cfg) ~= "table" then
-		Cfg = {}
-		Env.Kaitun = Cfg
+	if type(User) ~= "table" then
+		User = {}
 	end
-	if type(Cfg.Notified) ~= "table" then
-		Cfg.Notified = {}
+	EnsureUserTables(User)
+	User.Notified[Key] = true
+	Webhook.Notified = User.Notified
+	local Written = false
+	if type(writefile) == "function" then
+		local OkCall, Result = pcall(WriteConfigFile, true)
+		Written = OkCall and Result == true
 	end
-	Cfg.Notified[Key] = true
-	if type(Env.Kaitun) == "table" and Env.Kaitun ~= Cfg then
-		if type(Env.Kaitun.Notified) ~= "table" then
-			Env.Kaitun.Notified = {}
-		end
-		Env.Kaitun.Notified[Key] = true
-	end
-	pcall(WriteConfigFile, true)
 	if type(RefreshTeleportConfig) == "function" then
 		pcall(RefreshTeleportConfig)
 	end
-	local Saved = ReadConfigFile()
-	local OnDisk = type(Saved) == "table"
-		and type(Saved.Notified) == "table"
-		and Saved.Notified[Key] == true
-	if not OnDisk and type(writefile) == "function" then
-		LogT("Webhook", "notified %s could not be saved to %s", tostring(Key), ConfigFile)
-	end
-	return OnDisk
+	return Written
 end
 
 function Webhook.Commit(Key)
@@ -418,28 +479,18 @@ function Webhook.Commit(Key)
 end
 
 function Webhook.ShouldSend(Key)
-	local G = LiveGenv()
-	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
-		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
-	if type(Cfg) ~= "table" then
-		Cfg = {}
-		Env.Kaitun = Cfg
+	if type(User) ~= "table" then
+		User = {}
 	end
-	if type(Cfg.Notified) ~= "table" then
-		Cfg.Notified = {}
-	end
-	if Cfg.Notified[Key] == true then
-		Webhook.Notified[Key] = true
+	EnsureUserTables(User)
+	Webhook.Notified = User.Notified
+	if User.Notified[Key] == true then
 		return false
 	end
-	if Webhook.Notified[Key] == true then
-		Webhook.Persist(Key)
-		return false
-	end
-	local FileCfg = ReadConfigFile()
-	if type(FileCfg) == "table" and type(FileCfg.Notified) == "table" and FileCfg.Notified[Key] == true then
-		Webhook.Notified[Key] = true
-		Cfg.Notified[Key] = true
+	local Disk = ReadConfigFile()
+	if type(Disk) == "table" and type(Disk.Notified) == "table" and Disk.Notified[Key] == true then
+		User.Notified[Key] = true
+		Webhook.Notified = User.Notified
 		return false
 	end
 	Webhook.Persist(Key)
@@ -447,20 +498,30 @@ function Webhook.ShouldSend(Key)
 	return true
 end
 
-local User = type(Env.Kaitun) == "table" and Env.Kaitun or ReadConfigFile()
-if type(Env.Kaitun) == "table" then
-	LogT("Config", "using getgenv().Kaitun (CompassUnit=%s); overwriting %s",
-		tostring(Env.Kaitun.CompassUnit), ConfigFile)
-	WriteConfigFile(true)
-elseif type(User) == "table" then
-	LogT("Config", "no getgenv config - loaded %s (CompassUnit=%s)",
-		ConfigFile, tostring(User.CompassUnit))
-	Env.Kaitun = User
-end
-if type(User) ~= "table" then
-	warn("[AA Kaitun] no getgenv config and no " .. ConfigFile .. " - using built-in defaults")
-	User = {}
-	Env.Kaitun = User
+do
+	local Disk = ReadConfigFile()
+	local HadFile = type(Disk) == "table"
+	if not HadFile then
+		Disk = {}
+	end
+	EnsureUserTables(Disk)
+	local G = LiveGenv()
+	local Genv = type(G.Kaitun) == "table" and G.Kaitun or nil
+	local Merged = false
+	if Genv then
+		Merged = MergeGenvConfig(Disk, Genv)
+		Webhook.AppliedGenv = GenvConfigJson(Genv)
+	end
+	User = Disk
+	Webhook.Notified = User.Notified
+	if Merged then
+		LogT("Config", "getgenv config merged into %s (CompassUnit=%s)",
+			ConfigFile, tostring(User.CompassUnit))
+	elseif HadFile then
+		LogT("Config", "loaded %s (CompassUnit=%s)", ConfigFile, tostring(User.CompassUnit))
+	else
+		LogT("Config", "no saved config - starting with defaults")
+	end
 end
 
 local function ApplyUserConfig(User)
@@ -515,8 +576,23 @@ local LastConfigStamp = RunningMarker and tonumber(RunningMarker:GetAttribute("C
 
 local function SyncConfigFile()
 	local G = LiveGenv()
-	if type(G.Kaitun) ~= "table" then
-		return
+	local Genv = type(G.Kaitun) == "table" and G.Kaitun or nil
+	if Genv then
+		local Json = GenvConfigJson(Genv)
+		if Json ~= Webhook.AppliedGenv then
+			local Changed = MergeGenvConfig(User, Genv)
+			Webhook.AppliedGenv = Json
+			if Changed then
+				ApplyUserConfig(User)
+				pcall(WriteConfigFile, true)
+				if type(RefreshTeleportConfig) == "function" then
+					pcall(RefreshTeleportConfig)
+				end
+				LogT("Config", "getgenv change merged into %s", ConfigFile)
+			end
+		end
+	else
+		Webhook.AppliedGenv = nil
 	end
 	local Marker = PlayerGui:FindFirstChild("AAKaitunRunning")
 	local Stamp = Marker and tonumber(Marker:GetAttribute("ConfigStamp")) or 0
@@ -524,14 +600,20 @@ local function SyncConfigFile()
 		LastConfigStamp = Stamp
 		local Loaded = ReadConfigFile()
 		if type(Loaded) == "table" then
-			G.Kaitun = Loaded
-			Env.Kaitun = Loaded
-			ApplyUserConfig(Loaded)
-			LogT("Config", "adopted config from the second instance")
+			EnsureUserTables(Loaded)
+			if type(User.Notified) == "table" then
+				for Key, Flag in pairs(User.Notified) do
+					if Flag == true then
+						Loaded.Notified[Key] = true
+					end
+				end
+			end
+			User = Loaded
+			Webhook.Notified = User.Notified
+			ApplyUserConfig(User)
+			LogT("Config", "reloaded %s after handoff", ConfigFile)
 		end
-		return
 	end
-	WriteConfigFile()
 end
 SyncConfigFile()
 
@@ -548,8 +630,9 @@ end)
 local SCRIPT_URL = Env.AAKaitunUrl
 	or "https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/AnimeAdventuresKaitun.lua"
 local BootTemplate = [[
--- Prefer the live config; else read AAKaitun_<Username>.json; embedded copy
--- is only a last-resort fallback for executors without a file API.
+-- Config lives in AAKaitun_<Username>.json (source of truth); getgenv().Kaitun
+-- is merged into it on start if present. Embedded copy is a last-resort
+-- fallback for executors without a file API.
 if type(getgenv().Kaitun) ~= "table" then
   local file = __CFG_FILE__
   if type(isfile) == "function" and type(readfile) == "function" and isfile(file) then
@@ -569,9 +652,7 @@ function RefreshTeleportConfig()
 	if type(queue_on_teleport) ~= "function" then
 		return
 	end
-	local G = LiveGenv()
-	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
-		or (type(Env.Kaitun) == "table" and Env.Kaitun or {})
+	local Cfg = type(User) == "table" and User or {}
 	local OkJson, Json = pcall(function()
 		return HttpService:JSONEncode(Cfg)
 	end)
@@ -772,8 +853,7 @@ function Account.UnitName(Id)
 end
 
 function Account.CompassUnit()
-	local Live = type(Env.Kaitun) == "table" and Env.Kaitun.CompassUnit or nil
-	local Raw = Live ~= nil and Live or Config.CompassUnit
+	local Raw = Config.CompassUnit
 	return Raw and Account.UnitId(Raw) or nil
 end
 
@@ -887,6 +967,9 @@ end
 
 if type(User) == "table" then
 	NormalizeUserConfig(User)
+	if type(User.Notified) == "table" then
+		Webhook.Notified = User.Notified
+	end
 	WriteConfigFile(true)
 end
 
@@ -2983,9 +3066,6 @@ end
 
 function Webhook.Url()
 	local Url = Config.Webhook
-	if type(Env.Webhook) == "string" and Env.Webhook ~= "" then
-		Url = Env.Webhook
-	end
 	if type(Url) ~= "string" or Url == "" then
 		return nil
 	end
@@ -3021,9 +3101,6 @@ end
 
 function Webhook.PingId()
 	local Ping = Config.WebhookPing
-	if Env.WebhookPing ~= nil then
-		Ping = Env.WebhookPing
-	end
 	if Ping == nil then
 		return nil
 	end
