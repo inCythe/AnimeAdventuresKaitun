@@ -41,7 +41,7 @@ AAKaitun_<Username>.json
 
 ## Full config (getgenv().Kaitun)
 
-Every field is optional. Values below are the script defaults.
+Every field is optional. Values below are the script defaults. Only the keys listed under **Keys actually read from `getgenv().Kaitun`** are applied from your config; everything else documents the script's internal defaults.
 
 ```lua
 getgenv().Kaitun = {
@@ -57,10 +57,12 @@ getgenv().Kaitun = {
 	Challenges = true,
 	ChallengesOnlyAfterCompass = false, -- once the compass unit is owned, skip
 	                                    -- story/act 6/Infinite; challenges still run
+	ChallengeFailLimit = 3,    -- skip challenges until the next slot after N failed joins
 	DoInfinite = true,
 
 	-- compass / summoning / hunting -----------------------------------------
 	CompassUnit = "elyssia",   -- display name or id; punctuation/case ignored
+	CompassId = "celestial_compass_u21", -- compass item id in the profile inventory
 	Summon = true,             -- one 10x summon while under 6 owned units
 	SummonBanner = "EventClover",
 	RollAtGems = 20000,        -- start hunting at this gem count
@@ -69,12 +71,18 @@ getgenv().Kaitun = {
 
 	-- team / inventory -------------------------------------------------------
 	Team = nil,                -- e.g. { "Bulby", "Windsong", "C.E.O." }
+	EquipTeam = true,          -- equip the team on every lobby visit
 	AutoSell = true,           -- sell spare units to avoid the inventory cap
 	-- Never sold: locked, equipped, level > 1, Mythic / Secret, and one copy
 	-- of every configured Team / Compass unit.
 
 	-- lobby chores -----------------------------------------------------------
+	JoinGroup = true,          -- join the group + favorite the place while the compass pends
+	GroupId = 10611639,
+	GroupName = "Gomu",
+	FavoriteCode = "CELESTIALCOMPASSU21",
 	RedeemCodes = true,
+	RedeemedCodes = {},        -- auto-managed: social-gated codes are saved here
 	Codes = {                  -- { code, minimum level }
 		{ "SUMMERCOMEBACK", 20 }, { "CELESTIALCOMPASSU21" },
 		{ "AACOMEBACK", 10 }, { "UPDATESOON5189" },
@@ -123,12 +131,13 @@ getgenv().Kaitun = {
 
 	-- votes / matchmaking ----------------------------------------------------
 	VoteStart = true, VoteSkip = true,
-	-- fixed in the script: queue timeout 300s, cooldown 20s,
+	MatchmakingRetries = 4,
+	-- fixed in the script: queue timeout 300s, cooldown 20s, 4 matchmaking retries,
 	-- 0.1s vote-start spam while the vote popup is open, 5-min match idle exit
 }
 ```
 
-Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`, `Webhook`, `WebhookPing`, `WebhookPingAll`, `WebhookEvents`. `ForceCodes`, `ShowStatus`, and the `HuntAtMinute1-4` overrides have been removed — per-code level gates always apply, there is no separate lobby status card, and hunting always uses the fixed `01-50` window. Everything else above is reference only — the script uses its own default.
+Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `ChallengeFailLimit`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`, `Webhook`, `WebhookPing`, `WebhookPingAll`, `WebhookEvents`, plus the auto-managed `RedeemedCodes` and `Notified` ledgers. `CompassUnit` and `AutoTrait` are also re-read live from `getgenv().Kaitun`. `ForceCodes`, `ShowStatus`, and the `HuntAtMinute1-4` overrides have been removed — per-code level gates always apply, there is no separate lobby status card, and hunting always uses the fixed `01-50` window. Everything else above is reference only — the script uses its own default.
 
 ## Phases
 
