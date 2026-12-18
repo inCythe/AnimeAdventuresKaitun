@@ -1418,6 +1418,35 @@ function UI.Overlay()
 
 	local StartedAt = tick()
 	local UniqueBack = nil
+	local BackRainbowTween = nil
+
+	local function SetBackRainbow(On)
+		if BackRainbowTween then
+			BackRainbowTween:Cancel()
+			BackRainbowTween = nil
+		end
+		if On then
+			local Points = {}
+			for _, S in ipairs(LIVE_RAINBOW) do
+				Points[#Points + 1] = ColorSequenceKeypoint.new(S[1], Color3.new(S[2], S[3], S[4]))
+			end
+			BackGradient.Color = ColorSequence.new(Points)
+			BackGradient.Rotation = 45
+			BackRainbowTween = TweenService:Create(
+				BackGradient,
+				TweenInfo.new(6, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1),
+				{ Rotation = 405 }
+			)
+			BackRainbowTween:Play()
+		else
+			BackGradient.Rotation = 65
+			BackGradient.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Theme.Back),
+				ColorSequenceKeypoint.new(0.55, Theme.Back2),
+				ColorSequenceKeypoint.new(1, Theme.Back),
+			})
+		end
+	end
 
 	local function Fmt(Value)
 		local Str = tostring(math.floor(tonumber(Value) or 0))
@@ -1527,17 +1556,7 @@ function UI.Overlay()
 		local HasUnique = UniqueText == "Yes"
 		if HasUnique ~= UniqueBack then
 			UniqueBack = HasUnique
-			if HasUnique then
-				RainbowGradient(BackGradient)
-				Glow.BackgroundColor3 = Theme.Accent
-			else
-				BackGradient.Color = ColorSequence.new({
-					ColorSequenceKeypoint.new(0, Theme.Back),
-					ColorSequenceKeypoint.new(0.55, Theme.Back2),
-					ColorSequenceKeypoint.new(1, Theme.Back),
-				})
-				Glow.BackgroundColor3 = Theme.Accent
-			end
+			SetBackRainbow(HasUnique)
 		end
 
 		local Endgame = math.max(Config.TargetLevel, 1)
