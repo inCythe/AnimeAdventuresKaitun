@@ -349,7 +349,17 @@ do
 end
 
 function Webhook.WasNotified(Key)
-	return Webhook.Notified[Key] == true
+	if Webhook.Notified[Key] == true then
+		return true
+	end
+	local G = LiveGenv()
+	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
+		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
+	if type(Cfg) == "table" and type(Cfg.Notified) == "table" and Cfg.Notified[Key] == true then
+		Webhook.Notified[Key] = true
+		return true
+	end
+	return false
 end
 
 function Webhook.MarkNotified(Key)
@@ -365,6 +375,9 @@ function Webhook.MarkNotified(Key)
 	end
 	Cfg.Notified[Key] = true
 	pcall(WriteConfigFile, true)
+	if type(RefreshTeleportConfig) == "function" then
+		pcall(RefreshTeleportConfig)
+	end
 end
 
 local User = type(Env.Kaitun) == "table" and Env.Kaitun or ReadConfigFile()
@@ -467,13 +480,7 @@ end)
 
 local SCRIPT_URL = Env.AAKaitunUrl
 	or "https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/AnimeAdventuresKaitun.lua"
-local OkJson, UserJson = pcall(function()
-	return HttpService:JSONEncode(type(User) == "table" and User or {})
-end)
-if not OkJson then
-	UserJson = "{}"
-end
-local BootCode = [[
+local BootTemplate = [[
 -- Prefer the live config; else read AAKaitun_<Username>.json; embedded copy
 -- is only a last-resort fallback for executors without a file API.
 if type(getgenv().Kaitun) ~= "table" then
@@ -490,15 +497,27 @@ local ok, src = pcall(game.HttpGet, game, __URL__)
 local fn = ok and type(src) == "string" and loadstring(src) or nil
 if fn then task.spawn(fn) else warn("[AA Kaitun] reload failed - HTTP fetch failed") end
 ]]
-BootCode = BootCode:gsub("__CFG__", function() return string.format("%q", UserJson) end)
-BootCode = BootCode:gsub("__CFG_FILE__", function() return string.format("%q", ConfigFile) end)
-BootCode = BootCode:gsub("__URL__", function() return string.format("%q", SCRIPT_URL) end)
 
-pcall(function()
-	if type(queue_on_teleport) == "function" then
-		queue_on_teleport(BootCode)
+function RefreshTeleportConfig()
+	if type(queue_on_teleport) ~= "function" then
+		return
 	end
-end)
+	local G = LiveGenv()
+	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
+		or (type(Env.Kaitun) == "table" and Env.Kaitun or {})
+	local OkJson, Json = pcall(function()
+		return HttpService:JSONEncode(Cfg)
+	end)
+	if not OkJson or type(Json) ~= "string" then
+		Json = "{}"
+	end
+	local Code = BootTemplate
+	Code = Code:gsub("__CFG__", function() return string.format("%q", Json) end)
+	Code = Code:gsub("__CFG_FILE__", function() return string.format("%q", ConfigFile) end)
+	Code = Code:gsub("__URL__", function() return string.format("%q", SCRIPT_URL) end)
+	pcall(queue_on_teleport, Code)
+end
+pcall(RefreshTeleportConfig)
 
 
 local State = {
