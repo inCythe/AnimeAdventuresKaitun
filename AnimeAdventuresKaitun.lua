@@ -4736,8 +4736,9 @@ end
 
 local function PickChallenge(Level)
 	local Reachable = false
+	local DailyPending = Lobby.DailyChallengePending()
 	for _, Def in ipairs(Lobby.ChallengeDefs()) do
-		if Def.Mode == "daily" and State.DailySkippedSlot ~= nil and State.DailySkippedSlot == Lobby.Slot() then
+		if Def.Mode == "daily" and not DailyPending then
 			continue
 		end
 		if Level >= Def.MinLevel then
