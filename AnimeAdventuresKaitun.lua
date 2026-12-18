@@ -822,6 +822,74 @@ function Account.WaitSession(Timeout)
 	return false
 end
 
+function NormalizeUserConfig(Target)
+	if type(Target) ~= "table" then
+		return
+	end
+	local function Fill(Key, Value)
+		if Target[Key] ~= nil or Value == nil then
+			return
+		end
+		if type(Value) == "table" then
+			local Copy = {}
+			for K, V in pairs(Value) do
+				Copy[K] = V
+			end
+			Target[Key] = Copy
+		else
+			Target[Key] = Value
+		end
+	end
+	Fill("TargetLevel", Config.TargetLevel)
+	Fill("CompassUnit", Config.CompassUnit)
+	Fill("RollAtGems", Config.HuntFrom)
+	Fill("SaveGems", Config.KeepGems)
+	Fill("Challenges", Config.DoChallenges)
+	Fill("ChallengesOnlyAfterCompass", Config.ChallengesOnlyAfterCompass)
+	Fill("ChallengeFailLimit", Config.ChallengeFailLimit)
+	Fill("FpsBoost", Config.FpsBoost)
+	Fill("StatsOverlay", Config.StatsOverlay)
+	Fill("AutoSell", Config.AutoSell)
+	Fill("SkipCutscenes", Config.SkipCutscenes)
+	Fill("Summon", Config.Summon10Once)
+	Fill("LoseWave", Config.LoseWave)
+	Fill("AutoTrait", Config.AutoTrait)
+	Fill("TraitKeep", Config.TraitKeep)
+	Fill("TraitSources", Config.TraitSources)
+	Fill("TraitMinResources", Config.TraitMinResources)
+	Fill("WebhookPingAll", Config.WebhookPingAll)
+	Fill("WebhookEvents", Config.WebhookEvents)
+	if type(Target.RedeemedCodes) ~= "table" then
+		Target.RedeemedCodes = {}
+	end
+	if type(Target.Notified) ~= "table" then
+		Target.Notified = {}
+	end
+	local UnitId = Account.CompassUnit() or Config.CompassUnit
+	local Keys = {
+		"level:" .. tostring(math.floor(Config.TargetLevel)),
+		"gems:" .. tostring(math.floor(Config.HuntFrom or 0)),
+		"hunt:" .. tostring(UnitId),
+		"unique:" .. tostring(UnitId) .. ":unique",
+	}
+	for _, Name in ipairs(Config.TraitKeep or {}) do
+		local TraitId = (tostring(Name or ""):lower():gsub("^%s+", ""):gsub("%s+$", ""))
+		if TraitId ~= "" and TraitId ~= "unique" then
+			Keys[#Keys + 1] = "trait:" .. tostring(UnitId) .. ":" .. TraitId
+		end
+	end
+	for _, Key in ipairs(Keys) do
+		if Target.Notified[Key] ~= true then
+			Target.Notified[Key] = false
+		end
+	end
+end
+
+if type(User) == "table" then
+	NormalizeUserConfig(User)
+	WriteConfigFile(true)
+end
+
 
 local UI = {}
 

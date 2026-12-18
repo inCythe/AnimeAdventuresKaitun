@@ -35,6 +35,7 @@ AAKaitun_<Username>.json
 
 - On start, the **live `getgenv().Kaitun` wins** and is force-written to the file, so a stale JSON can never override a freshly-set autoexec config.
 - If there is no `getgenv().Kaitun` and no `AAKaitun_<Username>.json` yet, the script runs with its built-in defaults (and saves them to the file when the executor has file access).
+- On start every missing user-facing key is filled into the config with its default (`WebhookEvents`, `WebhookPingAll`, `RedeemedCodes`, …), and `Notified` gets an explicit slot for each event key (`level:<TargetLevel>`, `gems:<RollAtGems>`, `hunt:<unit>`, `unique:<unit>:unique`, `trait:<unit>:<trait>`) set to `false` until that event fires, then `true`.
 - The saved `RedeemedCodes` ledger is merged back into the live config before that write, so social-gated codes stay redeemed across re-executes and getgenv wipes.
 - The `Notified` ledger (webhook de-duplication keys) is stored in that file AND re-embedded into the queued teleport config whenever an event fires, so notifications are sent only once per event even across teleports without file access.
 - Any later `getgenv().Kaitun` change is synced to the file (poll every 3s, plus in the lobby/match loops).
