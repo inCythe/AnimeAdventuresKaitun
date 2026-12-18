@@ -178,6 +178,17 @@ local Config = {
 	TraitMinResources = 0,
 	TraitRollDelay = 0.25,
 	TraitChangeTimeout = 5,
+
+	Webhook = nil,
+	WebhookPing = nil,
+	WebhookPingAll = true,
+	WebhookEvents = {
+		Unique = true,
+		DesiredTrait = true,
+		TargetLevel = true,
+		TargetGems = true,
+		HuntUnit = true,
+	},
 }
 
 local function AutoTraitValue(Value)
@@ -314,6 +325,47 @@ do
 	end
 end
 
+local Notified = {}
+do
+	local Sources = { ReadConfigFile(), type(Env.Kaitun) == "table" and Env.Kaitun or nil }
+	for _, Source in ipairs(Sources) do
+		if type(Source) == "table" and type(Source.Notified) == "table" then
+			for Key, Flag in pairs(Source.Notified) do
+				if Flag then
+					Notified[tostring(Key)] = true
+				end
+			end
+		end
+	end
+	if type(Env.Kaitun) == "table" then
+		if type(Env.Kaitun.Notified) ~= "table" then
+			Env.Kaitun.Notified = {}
+		end
+		for Key in pairs(Notified) do
+			Env.Kaitun.Notified[Key] = true
+		end
+	end
+end
+
+local function WasNotified(Key)
+	return Notified[Key] == true
+end
+
+local function MarkNotified(Key)
+	Notified[Key] = true
+	local G = LiveGenv()
+	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
+		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
+	if type(Cfg) ~= "table" then
+		return
+	end
+	if type(Cfg.Notified) ~= "table" then
+		Cfg.Notified = {}
+	end
+	Cfg.Notified[Key] = true
+	pcall(WriteConfigFile, true)
+end
+
 local User = type(Env.Kaitun) == "table" and Env.Kaitun or ReadConfigFile()
 if type(Env.Kaitun) == "table" then
 	LogT("Config", "using getgenv().Kaitun (CompassUnit=%s); overwriting %s",
@@ -359,6 +411,10 @@ local function ApplyUserConfig(User)
 	if type(User.TraitKeep) == "table" then Config.TraitKeep = User.TraitKeep end
 	if type(User.TraitSources) == "table" then Config.TraitSources = User.TraitSources end
 	if Num(User.TraitMinResources) then Config.TraitMinResources = math.floor(Num(User.TraitMinResources)) end
+	if User.Webhook ~= nil then Config.Webhook = tostring(User.Webhook) end
+	if User.WebhookPing ~= nil then Config.WebhookPing = tostring(User.WebhookPing) end
+	if User.WebhookPingAll ~= nil then Config.WebhookPingAll = User.WebhookPingAll and true or false end
+	if type(User.WebhookEvents) == "table" then Config.WebhookEvents = User.WebhookEvents end
 	if type(User.RedeemedCodes) == "table" then
 		for Code, Flag in pairs(User.RedeemedCodes) do
 			if Flag then
@@ -2731,6 +2787,274 @@ local function TraitLabels(List)
 	return Out
 end
 
+local WebhookIcons = {
+	Compass = 137369120766463,
+	Gems = 71405874061254,
+	Rerolls = 99186363801156,
+	Remnants = 137988080790367,
+	Unique = 106165041836099,
+}
+
+local function RobloxIcon(AssetId)
+	return ("https://www.roblox.com/asset-thumbnail/image?assetId=%d&width=100&height=100&format=png")
+		:format(AssetId)
+end
+
+local function WebhookNumber(Value)
+	local Text = tostring(math.floor(tonumber(Value) or 0))
+	local Out = Text:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+	return (Out:gsub("^,", ""))
+end
+
+local function WebhookUrl()
+	local Url = Config.Webhook
+	if type(Env.Webhook) == "string" and Env.Webhook ~= "" then
+		Url = Env.Webhook
+	end
+	if type(Url) ~= "string" or Url == "" then
+		return nil
+	end
+	return Url
+end
+
+local function WebhookEventEntry(Name)
+	local Events = Config.WebhookEvents
+	if type(Events) ~= "table" then
+		return nil
+	end
+	return Events[Name]
+end
+
+local function WebhookEventEnabled(Name)
+	local Entry = WebhookEventEntry(Name)
+	if type(Entry) == "table" then
+		return Entry.enabled ~= false
+	end
+	if Entry == nil then
+		return true
+	end
+	return Entry == true
+end
+
+local function WebhookEventPing(Name)
+	local Entry = WebhookEventEntry(Name)
+	if type(Entry) == "table" and Entry.ping ~= nil then
+		return Entry.ping == true
+	end
+	return Config.WebhookPingAll == true
+end
+
+local function WebhookPingId()
+	local Ping = Config.WebhookPing
+	if Env.WebhookPing ~= nil then
+		Ping = Env.WebhookPing
+	end
+	if Ping == nil then
+		return nil
+	end
+	Ping = tostring(Ping)
+	if Ping == "" then
+		return nil
+	end
+	return Ping
+end
+
+local function PostWebhook(Url, Body)
+	local Helpers = {
+		{ "request", type(request) == "function" and request or nil },
+		{ "syn.request", type(syn) == "table" and type(syn.request) == "function" and syn.request or nil },
+		{ "http_request", type(http_request) == "function" and http_request or nil },
+	}
+	for _, Entry in ipairs(Helpers) do
+		if Entry[2] then
+			local OkReq, Resp = pcall(Entry[2], {
+				Url = Url,
+				Method = "POST",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = Body,
+			})
+			local Status = type(Resp) == "table" and tonumber(Resp.StatusCode) or nil
+			if OkReq and (not Status or (Status >= 200 and Status < 300)) then
+				return true, Entry[1]
+			end
+		end
+	end
+	local OkPost = pcall(function()
+		HttpService:PostAsync(Url, Body, Enum.HttpContentType.ApplicationJson, false)
+	end)
+	if OkPost then
+		return true, "HttpService"
+	end
+	return false, nil
+end
+
+local WebhookQueue = {}
+local WebhookWorking = false
+
+local function SendWebhook(Payload)
+	local Url = WebhookUrl()
+	if not Url then
+		return false
+	end
+	local OkBody, Body = pcall(function()
+		return HttpService:JSONEncode(Payload)
+	end)
+	if not OkBody then
+		LogT("Webhook", "encode failed: %s", tostring(Body))
+		return false
+	end
+	WebhookQueue[#WebhookQueue + 1] = { Url = Url, Body = Body }
+	if not WebhookWorking then
+		WebhookWorking = true
+		task.spawn(function()
+			while #WebhookQueue > 0 do
+				local Item = table.remove(WebhookQueue, 1)
+				local Posted, Name = PostWebhook(Item.Url, Item.Body)
+				if Posted then
+					LogT("Webhook", "sent via %s", tostring(Name))
+				else
+					LogT("Webhook", "send failed - check the URL and the executor's HTTP access")
+				end
+				task.wait(0.6)
+			end
+			WebhookWorking = false
+		end)
+	end
+	return true
+end
+
+local function WebhookBaseFields()
+	local Prof = Account.Profile()
+	local Items = (type(Prof.inventory) == "table"
+		and type(Prof.inventory.normal_items) == "table"
+		and Prof.inventory.normal_items) or {}
+	local Stats = {
+		("Gems: %s"):format(WebhookNumber(Account.Gems())),
+		("Gold: %s"):format(WebhookNumber(Prof.gold_amount)),
+		("Reroll Tokens: %s"):format(WebhookNumber(Prof.trait_reroll_tokens)),
+		("Star Remnants: %s"):format(WebhookNumber(Items.star_remnant)),
+		("Limited Remnants: %s"):format(WebhookNumber(Items.star_remnant_limited)),
+	}
+	return {
+		{ name = "User", value = ("||%s||"):format(Player.Name), inline = false },
+		{ name = "Level", value = ("`Lv %d · %s XP`"):format(
+			Account.Level(), WebhookNumber(Account.Xp() or Prof.player_xp)), inline = false },
+		{ name = "Player Stats", value = ("```\n%s\n```"):format(table.concat(Stats, "\n")), inline = true },
+	}
+end
+
+local function SendEmbed(EventName, Title, Color, ExtraFields, Options)
+	if not WebhookUrl() then
+		return
+	end
+	if not WebhookEventEnabled(EventName) then
+		return
+	end
+	Options = Options or {}
+	local Fields = WebhookBaseFields()
+	for _, Field in ipairs(ExtraFields or {}) do
+		Fields[#Fields + 1] = Field
+	end
+	local Embed = {
+		title = Title,
+		author = { name = "Anime Adventures" },
+		color = Color,
+		thumbnail = { url = RobloxIcon(WebhookIcons.Compass) },
+		fields = Fields,
+		footer = { text = "AA Kaitun · " .. os.date("%Y-%m-%d %H:%M:%S") },
+	}
+	if Options.Image then
+		Embed.image = { url = Options.Image }
+	end
+	local Mention = ""
+	if Options.Ping and WebhookEventPing(EventName) then
+		local Ping = WebhookPingId()
+		if Ping then
+			Mention = ("<@%s>"):format(Ping)
+		end
+	end
+	SendWebhook({ content = Mention ~= "" and Mention or nil, embeds = { Embed } })
+end
+
+local function TraitRollLines(TraitCounts)
+	local List = {}
+	for Label, Count in pairs(type(TraitCounts) == "table" and TraitCounts or {}) do
+		List[#List + 1] = { label = Label, count = Count }
+	end
+	table.sort(List, function(A, B)
+		if A.count ~= B.count then
+			return A.count > B.count
+		end
+		return A.label < B.label
+	end)
+	local Lines = {}
+	for _, Entry in ipairs(List) do
+		Lines[#Lines + 1] = ("%dx %s"):format(Entry.count, Entry.label)
+	end
+	return Lines
+end
+
+local function SendTraitWebhook(UnitId, Hit, Rolls, TraitCounts)
+	local TraitId = NormTrait(Hit and Hit.id or "unique")
+	local IsUnique = TraitId == "unique"
+	local Lookup = TraitLookup()
+	local TraitName = Lookup[TraitId] or TraitId
+	local Title = IsUnique and "**GOT UNIQUE**" or ("**GOT %s**"):format(tostring(TraitName):upper())
+	local Color = IsUnique and 0x2ECC71 or 0xF1C40F
+	local Fields = {
+		{
+			name = "Trait Result",
+			value = ("```\n%s\n```"):format(table.concat({
+				("Unit: %s"):format(Account.UnitName(UnitId)),
+				("Rolls: %d"):format(Rolls),
+				("Trait: %s"):format(TraitName),
+			}, "\n")),
+			inline = true,
+		},
+	}
+	local Lines = TraitRollLines(TraitCounts)
+	local Chunk, Used, Total, Dropped = {}, 0, 0, 0
+	local RolledCount = 0
+	local function FlushChunk()
+		if #Chunk == 0 then
+			return
+		end
+		RolledCount += 1
+		Fields[#Fields + 1] = {
+			name = RolledCount == 1 and "Rolled" or ("Rolled %d"):format(RolledCount),
+			value = ("```\n%s\n```"):format(table.concat(Chunk, "\n")),
+			inline = false,
+		}
+		Total += Used
+		Chunk, Used = {}, 0
+	end
+	for _, Line in ipairs(Lines) do
+		if Total + Used + #Line + 1 > 5500 then
+			Dropped += 1
+		else
+			if Used + #Line + 1 > 1000 then
+				FlushChunk()
+			end
+			Chunk[#Chunk + 1] = Line
+			Used += #Line + 1
+		end
+	end
+	FlushChunk()
+	if #Lines == 0 then
+		Fields[#Fields + 1] = { name = "Rolled", value = "```\nnone\n```", inline = false }
+	elseif Dropped > 0 then
+		Fields[#Fields + 1] = {
+			name = "Rolled (truncated)",
+			value = ("+%d more result(s) (Discord limit)"):format(Dropped),
+			inline = false,
+		}
+	end
+	SendEmbed(IsUnique and "Unique" or "DesiredTrait", Title, Color, Fields, {
+		Ping = true,
+		Image = IsUnique and RobloxIcon(WebhookIcons.Unique) or nil,
+	})
+end
+
 local function KeptTrait(List)
 	local Keep = { unique = true }
 	for _, Name in ipairs(Config.TraitKeep or {}) do
@@ -2826,6 +3150,22 @@ function Lobby.AutoRollTraits(UnitId)
 	end
 	local Uuid = Copy.Uuid
 
+	local TraitCounts, LastCountedRoll = {}, -1
+	if Saved and type(Saved.traitCounts) == "table" then
+		for Key, Count in pairs(Saved.traitCounts) do
+			TraitCounts[Key] = Count
+		end
+	end
+	local function NoteTraits(RollNumber, List)
+		if RollNumber <= 0 or RollNumber == LastCountedRoll then
+			return
+		end
+		LastCountedRoll = RollNumber
+		local Labels = TraitLabels(List)
+		local Key = #Labels > 0 and table.concat(Labels, ", ") or "none"
+		TraitCounts[Key] = (TraitCounts[Key] or 0) + 1
+	end
+
 	local Current = UnitTraitList(Copy.Unit)
 	local Hit = KeptTrait(Current)
 	if Hit then
@@ -2888,6 +3228,7 @@ function Lobby.AutoRollTraits(UnitId)
 		Rolls += 1
 		Copy = TraitCopy(UnitId) or Copy
 		Current = UnitTraitList(Copy.Unit)
+		NoteTraits(Rolls, Current)
 		Hit = KeptTrait(Current)
 		if Hit then
 			GotUnique = Hit.id == "unique"
@@ -2899,17 +3240,26 @@ function Lobby.AutoRollTraits(UnitId)
 	Copy = TraitCopy(UnitId) or Copy
 	Current = UnitTraitList(Copy.Unit)
 	Hit = KeptTrait(Current)
+	NoteTraits(Rolls, Current)
 	GotUnique = Hit and Hit.id == "unique" or false
 	local Record = {
 		gotUnique = GotUnique,
 		traits = TraitLabels(UnitTraitList(Copy.Unit)),
 		rolls = Rolls,
+		traitCounts = TraitCounts,
 	}
 	if Hit then
 		Record.doneAt = os.time()
 	end
 	State.TraitRoll[UnitId] = Record
 	SaveState()
+	if Hit then
+		local Key = (Hit.id == "unique" and "unique:" or "trait:") .. tostring(UnitId) .. ":" .. tostring(Hit.id)
+		if not WasNotified(Key) then
+			MarkNotified(Key)
+			SendTraitWebhook(UnitId, Hit, Rolls, TraitCounts)
+		end
+	end
 	Log("traits for %s: %s (%d roll(s), unique=%s%s)", Account.UnitName(UnitId),
 		table.concat(Record.traits, ", "), Rolls, tostring(GotUnique),
 		Hit and "" or " - will retry next lobby visit")
@@ -3289,6 +3639,26 @@ function Lobby.NeedHunt()
 	return Account.Gems() >= Config.HuntFrom
 end
 
+local function NotifyHuntUnit(Target, Rolls, Spent)
+	local Key = "hunt:" .. tostring(Target)
+	if WasNotified(Key) then
+		return
+	end
+	MarkNotified(Key)
+	local Name = Account.UnitName(Target)
+	SendEmbed("HuntUnit", ("**GOT %s**"):format(tostring(Name):upper()), 0xF1C40F, {
+		{
+			name = "Hunt Result",
+			value = ("```\n%s\n```"):format(table.concat({
+				("Unit: %s"):format(Name),
+				("Rolls: %d"):format(tonumber(Rolls) or 0),
+				("Gems spent: %s"):format(WebhookNumber(Spent or 0)),
+			}, "\n")),
+			inline = true,
+		},
+	}, { Ping = true })
+end
+
 function Lobby.Hunt()
 	local Target = Lobby.HuntTarget()
 	if not Target then
@@ -3297,12 +3667,14 @@ function Lobby.Hunt()
 	local Banner = Banners[Config.SummonBanner] or {}
 	local Cost = (tonumber(Banner.gem_cost) or 50) * 10
 	local Rolls = 0
+	local StartGems = Account.Gems()
 	local LastHatch, LastCount = HatchFingerprint(), OwnedCount()
 	LogT("Hunt", "hunting %s with %d gems", Account.UnitName(Target), Account.Gems())
 	while Rolls < Config.MaxHuntRolls do
 		if Account.HasUnit(Target) then
 			LogT("Hunt", "got %s after %d roll(s)", Account.UnitName(Target), Rolls)
 			SellAfterSummon(LastHatch, LastCount)
+			NotifyHuntUnit(Target, Rolls, StartGems - Account.Gems())
 			if Lobby.CanRollTraits() then
 				Lobby.AutoRollTraits(Target)
 			end
@@ -3328,6 +3700,96 @@ function Lobby.Hunt()
 	end
 	LogT("Hunt", "stopped after %d roll(s), %d gems left", Rolls, Account.Gems())
 	return false
+end
+
+local LastNotifyCheck = 0
+
+function NotifyCheck()
+	local Now = os.clock()
+	if Now - LastNotifyCheck < 2 then
+		return
+	end
+	LastNotifyCheck = Now
+	if not WebhookUrl() then
+		return
+	end
+	local Level = Account.Level()
+	if Level >= Config.TargetLevel then
+		local Key = "level:" .. tostring(math.floor(Config.TargetLevel))
+		if not WasNotified(Key) then
+			MarkNotified(Key)
+			SendEmbed("TargetLevel", "**TARGET LEVEL REACHED**", 0x3498DB, {
+				{ name = "Target Level", value = ("`Lv %d`"):format(math.floor(Config.TargetLevel)), inline = true },
+			}, { Ping = true })
+		end
+	end
+	local Gems = Account.Gems()
+	local Goal = math.max(math.floor(tonumber(Config.HuntFrom) or 0), 1)
+	if Gems >= Goal then
+		local Key = "gems:" .. tostring(Goal)
+		if not WasNotified(Key) then
+			MarkNotified(Key)
+			SendEmbed("TargetGems", "**TARGET GEMS REACHED**", 0x3498DB, {
+				{
+					name = "Roll At Gems",
+					value = ("`%s / %s`"):format(WebhookNumber(Gems), WebhookNumber(Goal)),
+					inline = true,
+				},
+			}, { Ping = true })
+		end
+	end
+	local Target = Lobby.HuntTarget()
+	if Target and Account.HasUnit(Target) then
+		local Key = "hunt:" .. tostring(Target)
+		if not WasNotified(Key) then
+			MarkNotified(Key)
+			local Name = Account.UnitName(Target)
+			SendEmbed("HuntUnit", ("**GOT %s**"):format(tostring(Name):upper()), 0xF1C40F, {
+				{ name = "Hunt Unit", value = ("`%s`"):format(Name), inline = true },
+			}, { Ping = true })
+		end
+	end
+end
+
+function WebhookTest(Kind)
+	Kind = tostring(Kind or "unique"):lower()
+	local UnitId = Lobby.HuntTarget() or "unit"
+	if Kind == "level" then
+		SendEmbed("TargetLevel", "**TARGET LEVEL REACHED**", 0x3498DB, {
+			{ name = "Target Level", value = ("`Lv %d`"):format(math.floor(Config.TargetLevel)), inline = true },
+		}, { Ping = true })
+	elseif Kind == "gems" then
+		SendEmbed("TargetGems", "**TARGET GEMS REACHED**", 0x3498DB, {
+			{
+				name = "Roll At Gems",
+				value = ("`%s / %s`"):format(WebhookNumber(Account.Gems()), WebhookNumber(Config.HuntFrom)),
+				inline = true,
+			},
+		}, { Ping = true })
+	elseif Kind == "hunt" then
+		local Name = Account.UnitName(UnitId)
+		SendEmbed("HuntUnit", ("**GOT %s**"):format(tostring(Name):upper()), 0xF1C40F, {
+			{
+				name = "Hunt Result",
+				value = ("```\nUnit: %s\nRolls: 1\nGems spent: 0\n```"):format(Name),
+				inline = true,
+			},
+		}, { Ping = true })
+	elseif Kind == "trait" or Kind == "desired" then
+		local TraitId = nil
+		for _, Name in ipairs(Config.TraitKeep or {}) do
+			if NormTrait(Name) ~= "unique" then
+				TraitId = NormTrait(Name)
+				break
+			end
+		end
+		TraitId = TraitId or "celestial"
+		local Lookup = TraitLookup()
+		local Label = Lookup[TraitId] or TraitId
+		SendTraitWebhook(UnitId, { id = TraitId }, 1, { [Label] = 1 })
+	else
+		SendTraitWebhook(UnitId, { id = "unique" }, 1, { Unique = 1 })
+	end
 end
 
 
@@ -4235,6 +4697,7 @@ function Lobby.Run()
 			Log("stop flag set - exiting")
 			return
 		end
+		pcall(NotifyCheck)
 		if not Lobby.Bootstrap() then
 			task.wait(2)
 			continue
@@ -5650,6 +6113,7 @@ function Match.Run()
 			Log("stop flag set - exiting")
 			return
 		end
+		pcall(NotifyCheck)
 		pcall(Match.Votes)
 
 		if Match.Active() then
@@ -5718,6 +6182,7 @@ Env.AAKaitun = {
 	Match = Match,
 	Account = Account,
 	SaveState = SaveState,
+	WebhookTest = WebhookTest,
 }
 
 local function Main()

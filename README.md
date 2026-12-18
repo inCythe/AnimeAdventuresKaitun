@@ -15,6 +15,9 @@ getgenv().Kaitun = {
 	ChallengesOnlyAfterCompass = false,
 	AutoTrait = true,
 	TraitKeep = { "unique" },
+	Webhook = "https://discord.com/api/webhooks/...", -- optional; success events only
+	WebhookPing = "123456789012345678", -- optional Discord user id
+	WebhookPingAll = true,             -- true = ping every event; false = ping only on Unique
 }
 
 loadstring(game:HttpGet("https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/loader.lua"))()
@@ -32,6 +35,7 @@ AAKaitun_<Username>.json
 
 - On start, the **live `getgenv().Kaitun` wins** and is force-written to the file, so a stale JSON can never override a freshly-set autoexec config.
 - The saved `RedeemedCodes` ledger is merged back into the live config before that write, so social-gated codes stay redeemed across re-executes and getgenv wipes.
+- The `Notified` ledger (webhook de-duplication keys) is also stored in that file, so level / gem / hunt / trait notifications never re-fire after teleports.
 - Any later `getgenv().Kaitun` change is synced to the file (poll every 3s, plus in the lobby/match loops).
 - Launching a second copy hands its config to the running one through the file + a marker stamp, then exits.
 
@@ -94,6 +98,18 @@ getgenv().Kaitun = {
 	TraitRollDelay = 0.25,
 	TraitChangeTimeout = 5,
 
+	-- discord webhook notifications (success events only) -------------------
+	Webhook = nil,             -- shared Discord webhook URL; nil = off
+	WebhookPing = nil,         -- Discord user id to ping (<@id>)
+	WebhookPingAll = true,     -- true = ping every event; false = ping only on Unique
+	WebhookEvents = {          -- set an event to false to skip it
+		Unique = true,         -- newly rolled Unique trait
+		DesiredTrait = true,   -- newly rolled trait from TraitKeep (non-Unique)
+		TargetLevel = true,    -- account level reaches TargetLevel
+		TargetGems = true,     -- gems reach RollAtGems
+		HuntUnit = true,       -- CompassUnit obtained (hunt / summon)
+	},
+
 	-- match placement --------------------------------------------------------
 	Percent = 5,               -- scan centre as % along the enemy path
 	NodeSpacing = 2.5,
@@ -112,7 +128,7 @@ getgenv().Kaitun = {
 }
 ```
 
-Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`. `Webhook` / `WebhookPing` are no longer used — webhook reporting has been removed. `ForceCodes`, `ShowStatus`, and the `HuntAtMinute1-4` overrides have been removed — per-code level gates always apply, there is no separate lobby status card, and hunting always uses the fixed `01-50` window. Everything else above is reference only — the script uses its own default.
+Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`, `RollAtGems`, `SaveGems`, `Challenges`, `ChallengesOnlyAfterCompass`, `FpsBoost`, `StatsOverlay`, `AutoSell`, `SkipCutscenes`, `Summon`, `LoseWave`, `AutoTrait`, `TraitKeep`, `TraitSources`, `TraitMinResources`, `Webhook`, `WebhookPing`, `WebhookPingAll`, `WebhookEvents`. `ForceCodes`, `ShowStatus`, and the `HuntAtMinute1-4` overrides have been removed — per-code level gates always apply, there is no separate lobby status card, and hunting always uses the fixed `01-50` window. Everything else above is reference only — the script uses its own default.
 
 ## Phases
 
@@ -123,6 +139,7 @@ Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`
 - **Match:** vote start, scan the lane once, place combat units then farms, upgrade by priority, auto-skip waves, vote lose at `LoseWave` in loop modes. Placement/upgrade fire **once per tick from live state** — no retry cooldowns. At the end: replay the loop, or leave when a challenge is due / target level reached / hunt due.
 - **Costs:** both spawn and upgrade prices are multiplied by `workspace._DATA.GameModifiers.player_cost_scale` (the live High Cost challenge modifier), so affordability checks use the real price.
 - **Traits:** once the compass unit is owned **and no daily challenge is pending**, spend tokens → star remnants → limited remnants until Unique (or another kept trait) lands or resources run out. The stats card shows a green `Yes` for Unique, otherwise the account's total trait reroll count in red. The black-screen background turns green while the compass unit has Unique.
+- **Webhook notifications:** with `Webhook` set, the script posts a Discord embed (User spoiler-hidden, Level, Player Stats with plain stat names, event fields with fenced code blocks, footer `AA Kaitun · timestamp`) only on success events — Unique trait rolled, a kept `TraitKeep` trait rolled, `TargetLevel` reached, gems reaching `RollAtGems`, or the hunt/compass unit obtained. `WebhookPing` pings on every event (set `WebhookPingAll = false` to ping only on Unique); `WebhookEvents` disables individual events. Sent events are recorded in `Notified` inside `AAKaitun_<Username>.json`. Test with `getgenv().AAKaitun.WebhookTest("unique" | "trait" | "level" | "gems" | "hunt")`.
 - **Christmas calendar:** while the `holiday2026` event runs, the daily day is claimed once an hour of play is banked and the account is level 10+ (`claim_christmas_calendar_reward`, no args; verified through the `login_calendar.holiday2026.days_claimed` ledger).
 - **Codes:** each code's minimum level is always enforced. Social-gated codes are saved in the config's `RedeemedCodes` table; normal codes are checked against the game profile's `redeemed_codes`. The codes panel on the stats screen updates **instantly** when a code is redeemed (green `Done` / red `Pending`, sorted redeemed-first).
 - **Team equip (left → right):** compass unit → combat units from `Team` (if owned) → best remaining combat units by DPS+range score → farm units in the reserved end slots. `equip_unit` takes only a UUID; the server fills slots left-to-right, so equipping in this order places them correctly.
