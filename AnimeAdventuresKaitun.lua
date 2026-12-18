@@ -380,6 +380,43 @@ function Webhook.MarkNotified(Key)
 	end
 end
 
+function Webhook.Persist(Key)
+	Webhook.Notified[Key] = true
+	local G = LiveGenv()
+	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
+		or (type(Env.Kaitun) == "table" and Env.Kaitun or nil)
+	if type(Cfg) ~= "table" then
+		Cfg = {}
+		Env.Kaitun = Cfg
+	end
+	if type(Cfg.Notified) ~= "table" then
+		Cfg.Notified = {}
+	end
+	Cfg.Notified[Key] = true
+	if type(Env.Kaitun) == "table" and Env.Kaitun ~= Cfg then
+		if type(Env.Kaitun.Notified) ~= "table" then
+			Env.Kaitun.Notified = {}
+		end
+		Env.Kaitun.Notified[Key] = true
+	end
+	pcall(WriteConfigFile, true)
+	if type(RefreshTeleportConfig) == "function" then
+		pcall(RefreshTeleportConfig)
+	end
+	local Saved = ReadConfigFile()
+	local OnDisk = type(Saved) == "table"
+		and type(Saved.Notified) == "table"
+		and Saved.Notified[Key] == true
+	if not OnDisk and type(writefile) == "function" then
+		LogT("Webhook", "notified %s could not be saved to %s", tostring(Key), ConfigFile)
+	end
+	return OnDisk
+end
+
+function Webhook.Commit(Key)
+	return Webhook.Persist(Key)
+end
+
 function Webhook.ShouldSend(Key)
 	local G = LiveGenv()
 	local Cfg = type(G.Kaitun) == "table" and G.Kaitun
@@ -396,22 +433,17 @@ function Webhook.ShouldSend(Key)
 		return false
 	end
 	if Webhook.Notified[Key] == true then
-		Cfg.Notified[Key] = true
-		pcall(WriteConfigFile, true)
+		Webhook.Persist(Key)
 		return false
 	end
 	local FileCfg = ReadConfigFile()
 	if type(FileCfg) == "table" and type(FileCfg.Notified) == "table" and FileCfg.Notified[Key] == true then
-		Cfg.Notified[Key] = true
 		Webhook.Notified[Key] = true
+		Cfg.Notified[Key] = true
 		return false
 	end
-	Cfg.Notified[Key] = true
-	Webhook.Notified[Key] = true
-	pcall(WriteConfigFile, true)
-	if type(RefreshTeleportConfig) == "function" then
-		pcall(RefreshTeleportConfig)
-	end
+	Webhook.Persist(Key)
+	LogT("Webhook", "notified %s", tostring(Key))
 	return true
 end
 
@@ -3333,6 +3365,7 @@ function Lobby.AutoRollTraits(UnitId)
 		local Key = (Hit.id == "unique" and "unique:" or "trait:") .. tostring(UnitId) .. ":" .. tostring(Hit.id)
 		if Webhook.ShouldSend(Key) then
 			Webhook.Trait(UnitId, Hit, Rolls, TraitCounts)
+			Webhook.Commit(Key)
 		end
 	end
 	Log("traits for %s: %s (%d roll(s), unique=%s%s)", Account.UnitName(UnitId),
@@ -3731,6 +3764,7 @@ function Webhook.HuntUnit(Target, Rolls, Spent)
 			inline = true,
 		},
 	}, { Ping = true })
+	Webhook.Commit(Key)
 end
 
 function Lobby.Hunt()
@@ -3794,6 +3828,7 @@ function Webhook.Check()
 			Webhook.Embed("TargetLevel", "**TARGET LEVEL REACHED**", 0x3498DB, {
 				{ name = "Target Level", value = ("`Lv %d`"):format(math.floor(Config.TargetLevel)), inline = true },
 			}, { Ping = true })
+			Webhook.Commit(Key)
 		end
 	end
 	local Gems = Account.Gems()
@@ -3808,6 +3843,7 @@ function Webhook.Check()
 					inline = true,
 				},
 			}, { Ping = true })
+			Webhook.Commit(Key)
 		end
 	end
 	local Target = Lobby.HuntTarget()
@@ -3818,6 +3854,7 @@ function Webhook.Check()
 			Webhook.Embed("HuntUnit", ("**GOT %s**"):format(tostring(Name):upper()), 0xF1C40F, {
 				{ name = "Hunt Unit", value = ("`%s`"):format(Name), inline = true },
 			}, { Ping = true })
+			Webhook.Commit(Key)
 		end
 	end
 end
