@@ -378,8 +378,9 @@ elseif type(User) == "table" then
 	Env.Kaitun = User
 end
 if type(User) ~= "table" then
-	warn("[AA Kaitun] no getgenv config and no " .. ConfigFile .. " - aborting")
-	return
+	warn("[AA Kaitun] no getgenv config and no " .. ConfigFile .. " - using built-in defaults")
+	User = {}
+	Env.Kaitun = User
 end
 
 local function ApplyUserConfig(User)

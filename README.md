@@ -34,6 +34,7 @@ AAKaitun_<Username>.json
 ```
 
 - On start, the **live `getgenv().Kaitun` wins** and is force-written to the file, so a stale JSON can never override a freshly-set autoexec config.
+- If there is no `getgenv().Kaitun` and no `AAKaitun_<Username>.json` yet, the script runs with its built-in defaults (and saves them to the file when the executor has file access).
 - The saved `RedeemedCodes` ledger is merged back into the live config before that write, so social-gated codes stay redeemed across re-executes and getgenv wipes.
 - The `Notified` ledger (webhook de-duplication keys) is also stored in that file, so level / gem / hunt / trait notifications never re-fire after teleports.
 - Any later `getgenv().Kaitun` change is synced to the file (poll every 3s, plus in the lobby/match loops).
