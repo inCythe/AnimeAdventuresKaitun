@@ -3101,6 +3101,9 @@ function Webhook.EventPing(Name)
 	if type(Entry) == "table" and Entry.ping ~= nil then
 		return Entry.ping == true
 	end
+	if Name == "Unique" then
+		return true
+	end
 	return Config.WebhookPingAll == true
 end
 
