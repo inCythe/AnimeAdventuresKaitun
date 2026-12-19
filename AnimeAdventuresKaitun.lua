@@ -41,7 +41,7 @@ if PlayerGui:FindFirstChild("AAKaitunRunning") then
 			end
 			local Keys = {
 				"TargetLevel", "CompassUnit", "Team", "RollAtGems", "SaveGems",
-				"Challenges", "ChallengesOnlyAfterCompass", "ChallengeFailLimit",
+				"Challenges", "ChallengesOnlyAfterCompass", "ChallengeFailLimit", "FriendsOnly",
 				"FpsBoost", "StatsOverlay", "AutoSell", "SkipCutscenes", "Summon",
 				"LoseWave", "AutoTrait", "TraitKeep", "TraitSources", "TraitMinResources",
 				"Webhook", "WebhookPing", "WebhookPingAll", "WebhookEvents",
@@ -211,6 +211,7 @@ local Config = {
 	AutoSell = true,
 	FpsBoost = true,
 	ChallengesOnlyAfterCompass = false,
+	FriendsOnly = true,
 	MatchmakingRetries = 4,
 	MatchmakingCooldown = 20,
 	ChallengeFailLimit = 3,
@@ -301,7 +302,7 @@ end
 function GenvConfigKeys()
 	return {
 		"TargetLevel", "CompassUnit", "Team", "RollAtGems", "SaveGems",
-		"Challenges", "ChallengesOnlyAfterCompass", "ChallengeFailLimit",
+		"Challenges", "ChallengesOnlyAfterCompass", "ChallengeFailLimit", "FriendsOnly",
 		"FpsBoost", "StatsOverlay", "AutoSell", "SkipCutscenes", "Summon",
 		"LoseWave", "AutoTrait", "TraitKeep", "TraitSources", "TraitMinResources",
 		"Webhook", "WebhookPing", "WebhookPingAll", "WebhookEvents",
@@ -541,6 +542,7 @@ local function ApplyUserConfig(User)
 	if Num(User.ChallengeFailLimit) then
 		Config.ChallengeFailLimit = math.max(1, math.floor(Num(User.ChallengeFailLimit)))
 	end
+	if User.FriendsOnly ~= nil then Config.FriendsOnly = User.FriendsOnly and true or false end
 	if User.FpsBoost ~= nil then Config.FpsBoost = User.FpsBoost and true or false end
 	if User.StatsOverlay ~= nil then
 		Config.StatsOverlay = User.StatsOverlay and true or false
@@ -929,6 +931,7 @@ function NormalizeUserConfig(Target)
 	Fill("Challenges", Config.DoChallenges)
 	Fill("ChallengesOnlyAfterCompass", Config.ChallengesOnlyAfterCompass)
 	Fill("ChallengeFailLimit", Config.ChallengeFailLimit)
+	Fill("FriendsOnly", Config.FriendsOnly)
 	Fill("FpsBoost", Config.FpsBoost)
 	Fill("StatsOverlay", Config.StatsOverlay)
 	Fill("AutoSell", Config.AutoSell)
@@ -4307,45 +4310,160 @@ end
 
 Lobby.Skip = {}
 
-local function StoryTemplateNames()
-	local Set = {}
-	local Root = workspace:FindFirstChild("_LOBBIES")
-	local Folder = Root and Root:FindFirstChild("Story")
-	if Folder then
-		for _, Model in ipairs(Folder:GetChildren()) do
-			Set[Model.Name] = true
+function Lobby.HasOwnerField(Model)
+	if typeof(Model) ~= "Instance" or not Model:IsA("Model") then
+		return false
+	end
+	local Owner = Model:FindFirstChild("Owner")
+	return Owner ~= nil and Owner:IsA("ValueBase")
+end
+
+function Lobby.OwnerName(Model)
+	if not Lobby.HasOwnerField(Model) then
+		return nil
+	end
+	local Value = Model:FindFirstChild("Owner").Value
+	if Value == nil then
+		return nil
+	end
+	if typeof(Value) == "Instance" then
+		return Value.Name
+	end
+	return tostring(Value)
+end
+
+function Lobby.IsFree(Model)
+	if not Lobby.HasOwnerField(Model) or not Model:FindFirstChild("Players") then
+		return false
+	end
+	if Lobby.OwnerName(Model) ~= nil then
+		return false
+	end
+	local Folder = Model:FindFirstChild("Players")
+	if Folder and #Folder:GetChildren() > 0 then
+		return false
+	end
+	for _, Name in ipairs({ "Locked", "Active", "Teleporting" }) do
+		local Flag = Model:FindFirstChild(Name)
+		if Flag and Flag:IsA("ValueBase") and Flag.Value == true then
+			return false
 		end
 	end
-	return Set
+	return true
+end
+
+function Lobby.AllModels()
+	local Models = {}
+	for _, Root in ipairs({ workspace:FindFirstChild("_LOBBIES"), workspace:FindFirstChild("_CHALLENGES") }) do
+		if Root then
+			local function Add(Node)
+				if Lobby.HasOwnerField(Node) and Node:FindFirstChild("Players") then
+					Models[#Models + 1] = Node
+				end
+			end
+			Add(Root)
+			for _, Folder in ipairs(Root:GetChildren()) do
+				Add(Folder)
+				if Folder:IsA("Folder") then
+					for _, Child in ipairs(Folder:GetChildren()) do
+						Add(Child)
+					end
+				end
+			end
+		end
+	end
+	return Models
+end
+
+function Lobby.FindNamed(Name)
+	for _, Model in ipairs(Lobby.AllModels()) do
+		if Model.Name == Name then
+			return Model
+		end
+	end
+	return nil
+end
+
+function Lobby.KickStrangers(Model)
+	if Config.FriendsOnly == false then
+		return true
+	end
+	local Folder = Model and Model:FindFirstChild("Players")
+	if not Folder then
+		return true
+	end
+	local function Foreign()
+		local List = {}
+		for _, Entry in ipairs(Folder:GetChildren()) do
+			local Who = Entry
+			if typeof(Entry) == "Instance" and Entry:IsA("ObjectValue") then
+				Who = Entry.Value
+			end
+			if typeof(Who) == "Instance" and Who:IsA("Player") and Who ~= Player then
+				List[#List + 1] = Who
+			end
+		end
+		return List
+	end
+	local Others = Foreign()
+	if #Others == 0 then
+		return true
+	end
+	for _, Who in ipairs(Others) do
+		LogT("Lobby", "kicking %s from %s", tostring(Who.Name), tostring(Model.Name))
+		Util.Invoke("kick_lobby_player", Who.UserId)
+	end
+	local Deadline = os.clock() + 3
+	repeat
+		task.wait(0.25)
+		Others = Foreign()
+	until #Others == 0 or os.clock() >= Deadline
+	return #Others == 0
 end
 
 local function FindLobby()
-	local Root = workspace:FindFirstChild("_LOBBIES")
-	local Folder = Root and Root:FindFirstChild("Story")
-	if not Folder then
-		return nil
-	end
-	for _, Model in ipairs(Folder:GetDescendants()) do
-		local Owner = Model:FindFirstChild("Owner")
-		if Owner and Owner:IsA("ValueBase") then
-			local Value = Owner.Value
-			local Name = typeof(Value) == "Instance" and Value.Name or tostring(Value)
-			if Name == Player.Name then
-				return Model
-			end
+	for _, Model in ipairs(Lobby.AllModels()) do
+		if Lobby.OwnerName(Model) == Player.Name then
+			return Model
 		end
 	end
 	return nil
 end
 
 local function LobbyCandidates(LevelId)
-	local Story = StoryTemplateNames()
+	local ChallengeLevel = LevelId == "__DAILY_CHALLENGE" or LevelId == "__NORMAL_CHALLENGE"
+	local RootName = ChallengeLevel and "_CHALLENGES" or "_LOBBIES"
+	local Params = (LobbyServiceClient and LobbyServiceClient.more_lobby_params) or {}
 	local List = {}
-	for Name, Data in pairs((LobbyServiceClient and LobbyServiceClient.more_lobby_params) or {}) do
-		if Story[Name] and not Lobby.Skip[Name] then
-			local Bound = type(Data) == "table" and type(Data._level_data) == "table" and Data._level_data.id
-			local Rank = (Bound == LevelId) and 1 or 2
-			List[#List + 1] = { Name = Name, Rank = Rank }
+	for _, Model in ipairs(Lobby.AllModels()) do
+		if not Lobby.Skip[Model.Name] and Lobby.IsFree(Model) then
+			local Folder = Model.Parent
+			local Root = Folder and Folder.Parent
+			if Folder and Root and Root.Name == RootName then
+				local Data = Params[Model.Name]
+				local Bound = type(Data) == "table" and type(Data._level_data) == "table" and Data._level_data.id or nil
+				local Lv = Model:FindFirstChild("Level")
+				if (not Bound or Bound == "") and Lv and Lv:IsA("ValueBase") then
+					local Value = tostring(Lv.Value or "")
+					if Value ~= "" then
+						Bound = Value
+					end
+				end
+				local Rank = 0
+				if ChallengeLevel then
+					local Want = LevelId == "__DAILY_CHALLENGE" and "DailyChallenge" or "Challenges"
+					if Folder.Name == Want then
+						Rank = 1
+					end
+				elseif Bound == LevelId then
+					Rank = 1
+				elseif not Bound or Bound == "" then
+					Rank = 2
+				end
+				if Rank > 0 then
+					List[#List + 1] = { Name = Model.Name, Rank = Rank }
+				end
+			end
 		end
 	end
 	table.sort(List, function(A, B)
@@ -4363,16 +4481,24 @@ local function EnsureLobby(LevelId)
 		return Model
 	end
 	for _, Candidate in ipairs(LobbyCandidates(LevelId)) do
-		if Util.Invoke("request_join_lobby", Candidate.Name) then
-			local Deadline = os.clock() + 8
+		local Target = Lobby.FindNamed(Candidate.Name)
+		if Target and Lobby.IsFree(Target) and Util.Invoke("request_join_lobby", Candidate.Name) then
+			local Deadline = os.clock() + 5
 			repeat
-				task.wait(0.25)
+				task.wait(0.2)
 				Model = FindLobby()
-			until Model or os.clock() >= Deadline
+			until (Model and Model.Name == Candidate.Name) or os.clock() >= Deadline
+			if Model and Model.Name == Candidate.Name then
+				return Model
+			end
 			if Model then
 				return Model
 			end
+			Log("lobby %s was claimed by someone else - leaving it", Candidate.Name)
+			Util.Invoke("request_leave_lobby", Candidate.Name)
+			task.wait(0.3)
 		end
+		Lobby.Skip[Candidate.Name] = true
 	end
 	return nil
 end
@@ -4445,19 +4571,27 @@ end
 
 local function JoinSolo(LevelId, Difficulty, SkipWorld)
 	Lobby.LastJoinAttempt = os.clock()
+	local FriendsOnly = Config.FriendsOnly ~= false
 	for Attempt = 1, 3 do
 		local Model = EnsureLobby(LevelId)
 		if not Model then
-			Log("no lobby available for %s", tostring(LevelId))
-			return false
+			Log("no free lobby available for %s", tostring(LevelId))
+			break
 		end
 		local LobbyId = Model.Name
+		if not Lobby.KickStrangers(Model) then
+			Log("could not clear other players from %s - releasing it", LobbyId)
+			Lobby.Skip[LobbyId] = true
+			Util.Invoke("request_leave_lobby", LobbyId)
+			task.wait(0.5)
+			continue
+		end
 		if LobbyServiceClient then
 			LobbyServiceClient.current_lobby = LobbyId
 			LobbyServiceClient.current_lobby_model = Model
 			LobbyServiceClient.selected_level = LevelId
 			LobbyServiceClient.difficulty = Difficulty
-			LobbyServiceClient.friends_only = false
+			LobbyServiceClient.friends_only = FriendsOnly
 			LobbyServiceClient.map_item_id = nil
 		end
 		task.wait(0.5)
@@ -4465,17 +4599,25 @@ local function JoinSolo(LevelId, Difficulty, SkipWorld)
 			local _, Sent = Util.Invoke("lobby_world_skip", SkipWorld)
 			if not Sent then
 				Log("world skip refused for %s", tostring(SkipWorld))
+				Util.Invoke("request_leave_lobby", LobbyId)
 				return false
 			end
 			Log("world skip -> %s (acts 1-5 skipped)", tostring(SkipWorld))
 			task.wait(0.5)
 		end
-		Log("locking %s in %s (%s, try %d)", LevelId, LobbyId, Difficulty, Attempt)
-		if Util.Invoke("request_lock_level", LobbyId, LevelId, true, Difficulty) then
+		Log("locking %s in %s (%s, friends only %s, try %d)", LevelId, LobbyId, Difficulty, tostring(FriendsOnly), Attempt)
+		if Util.Invoke("request_lock_level", LobbyId, LevelId, FriendsOnly, Difficulty) then
 			if LobbyServiceClient then
 				pcall(LobbyServiceClient.on_request_lock_level)
 			end
 			task.wait(0.4)
+			if not Lobby.KickStrangers(Model) then
+				Log("players joined %s before start - releasing it", LobbyId)
+				Lobby.Skip[LobbyId] = true
+				Util.Invoke("request_leave_lobby", LobbyId)
+				task.wait(0.5)
+				continue
+			end
 			local Started = Util.Invoke("request_start_game", LobbyId)
 			local WaitEnd = os.clock() + 3
 			while os.clock() < WaitEnd and Loader.IsLobby do
