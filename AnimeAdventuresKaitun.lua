@@ -3842,6 +3842,64 @@ local function SellAfterSummon(HatchBefore, CountBefore)
 	Lobby.AutoSell()
 end
 
+local LastHuntTimeLog = 0
+local function ServerMinute()
+	local Ok, Server = pcall(function()
+		return workspace:GetServerTimeNow()
+	end)
+	local Now = (Ok and tonumber(Server)) and Server or os.time()
+	return math.floor(Now % 3600 / 60), math.floor(Now / 3600) % 24
+end
+
+local function ResetMinuteOk()
+	local Minute = ServerMinute()
+	return Minute == 0 or Minute == 30
+end
+
+local function HuntTimeOk()
+	local Minute, Hour = ServerMinute()
+	if Minute >= 1 and Minute <= 40 then
+		return true
+	end
+	if os.clock() - LastHuntTimeLog > 60 then
+		LastHuntTimeLog = os.clock()
+		LogT("Hunt", "waiting for 01-40 (server %02d:%02d)", Hour, Minute)
+	end
+	return false
+end
+
+-- AAKaitunHunting BoolValue: true from the moment a hunt starts until the
+-- compass unit is actually obtained. While it is true the hunt keeps going
+-- past the 01-40 window (started at :39 -> still rolling at :41)
+local HuntingValue
+local function HuntingFlag()
+	if HuntingValue and HuntingValue.Parent then
+		return HuntingValue
+	end
+	HuntingValue = PlayerGui:FindFirstChild("AAKaitunHunting")
+	if not HuntingValue or not HuntingValue:IsA("BoolValue") then
+		HuntingValue = Instance.new("BoolValue")
+		HuntingValue.Name = "AAKaitunHunting"
+		HuntingValue.Value = false
+		HuntingValue.Parent = PlayerGui
+	end
+	return HuntingValue
+end
+
+function Lobby.Hunting()
+	return HuntingFlag().Value == true
+end
+
+function Lobby.SetHunting(On)
+	local Flag = HuntingFlag()
+	local Want = On == true
+	if Flag.Value ~= Want then
+		Flag.Value = Want
+		Log("hunting flag = %s", tostring(Want))
+	end
+	return Want
+end
+
 local SUMMON_MIN_UNITS = 6
 
 function Lobby.SummonOnce()
@@ -3905,36 +3963,21 @@ function Lobby.HuntTarget()
 	return Account.CompassUnit()
 end
 
-local LastHuntTimeLog = 0
-local function ServerMinute()
-	local Ok, Server = pcall(function()
-		return workspace:GetServerTimeNow()
-	end)
-	local Now = (Ok and tonumber(Server)) and Server or os.time()
-	return math.floor(Now % 3600 / 60), math.floor(Now / 3600) % 24
-end
-
-local function ResetMinuteOk()
-	local Minute = ServerMinute()
-	return Minute == 0 or Minute == 30
-end
-
-local function HuntTimeOk()
-	local Minute, Hour = ServerMinute()
-	if Minute >= 1 and Minute <= 50 then
-		return true
-	end
-	if os.clock() - LastHuntTimeLog > 60 then
-		LastHuntTimeLog = os.clock()
-		LogT("Hunt", "waiting for 01-50 (server %02d:%02d)", Hour, Minute)
-	end
-	return false
-end
 
 function Lobby.NeedHunt()
 	local Target = Lobby.HuntTarget()
 	if not Target or Account.HasUnit(Target) then
+		-- target obtained (or unknown): the hunt is over
+		Lobby.SetHunting(false)
 		return false
+	end
+	-- a hunt already in progress never stops for the clock - it runs
+	-- until the compass unit is obtained (pauses only while it cannot
+	-- afford the next 10x)
+	if Lobby.Hunting() then
+		local Banner = Banners[Config.SummonBanner] or {}
+		local Cost = (tonumber(Banner.gem_cost) or 50) * 10
+		return Account.Gems() - Cost >= Config.KeepGems
 	end
 	if not HuntTimeOk() then
 		return false
@@ -3973,9 +4016,11 @@ function Lobby.Hunt()
 	local StartGems = Account.Gems()
 	local LastHatch, LastCount = HatchFingerprint(), OwnedCount()
 	LogT("Hunt", "hunting %s with %d gems", Account.UnitName(Target), Account.Gems())
+	Lobby.SetHunting(true)
 	while Rolls < Config.MaxHuntRolls do
 		if Account.HasUnit(Target) then
 			LogT("Hunt", "got %s after %d roll(s)", Account.UnitName(Target), Rolls)
+			Lobby.SetHunting(false)
 			SellAfterSummon(LastHatch, LastCount)
 			Webhook.HuntUnit(Target, Rolls, StartGems - Account.Gems())
 			if Lobby.CanRollTraits() then
