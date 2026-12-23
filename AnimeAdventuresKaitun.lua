@@ -37,6 +37,8 @@ if PlayerGui:FindFirstChild("AAKaitunRunning") then
 				end)
 				if OkOld and type(Old) == "table" then
 					Disk = Old
+				elseif not OkOld then
+					return
 				end
 			end
 			local Keys = {
@@ -76,7 +78,7 @@ if PlayerGui:FindFirstChild("AAKaitunRunning") then
 			end)
 			if Ok then
 				writefile(ConfigFileName, Json)
-				PlayerGui.AAAKaitunRunning:SetAttribute("ConfigStamp", tick())
+				PlayerGui.AAKaitunRunning:SetAttribute("ConfigStamp", tick())
 				print("[AA Kaitun] duplicate instance - config merged into " .. ConfigFileName)
 			end
 		end
@@ -90,7 +92,23 @@ do
 	Marker.Enabled = false
 	Marker:SetAttribute("ConfigStamp", 0)
 	Marker.Parent = PlayerGui
+	Env.AAKaitunStop = nil
 end
+
+local State = {
+	Clear = {},
+	TraitRoll = {},
+	BlackScreen = true,
+	Current = nil,
+	ChallengeFails = 0,
+	ChallengesSkippedSlot = nil,
+	DailySkippedSlot = nil,
+	BootRev = 0,
+	ConfigOnDisk = false,
+	Rejoining = false,
+	Stopped = false,
+	BackupFile = "AAKaitunBackup_" .. tostring(Player.Name) .. ".json",
+}
 
 local function Log(Format, ...)
 	print(("[AA Kaitun] " .. Format):format(...))
@@ -128,6 +146,8 @@ repeat
 until os.clock() >= LoadDeadline
 if not EndpointsClient then
 	warn("[AA Kaitun] EndpointsClient never loaded - wrong game or stuck bootstrap")
+	State.Stopped = true
+	PlayerGui.AAKaitunRunning:Destroy()
 	return
 end
 
@@ -218,6 +238,7 @@ local Config = {
 	QueueTimeout = 300,
 	MatchIdleTimeout = 300,
 	JoinTimeout = 300,
+	LobbyPlaceId = 8304191830,
 
 	AutoTrait = true,
 	TraitKeep = { "unique" },
@@ -260,16 +281,17 @@ end
 local ConfigFile = ConfigFileName
 local LastConfigJson = nil
 
-local function ReadConfigFile()
+local function ReadConfigFile(Name)
+	local File = Name or ConfigFile
 	if type(isfile) ~= "function" or type(readfile) ~= "function" then
 		return nil
 	end
-	local OkExists, Exists = pcall(function() return isfile(ConfigFile) end)
+	local OkExists, Exists = pcall(function() return isfile(File) end)
 	if not OkExists or not Exists then
 		return nil
 	end
 	local Ok, Data = pcall(function()
-		return HttpService:JSONDecode(readfile(ConfigFile))
+		return HttpService:JSONDecode(readfile(File))
 	end)
 	if Ok and type(Data) == "table" then
 		return Data
@@ -413,12 +435,14 @@ local function WriteConfigFile(Force)
 		return false
 	end
 	if not Force and Json == ConfigFileJson() then
+		State.ConfigOnDisk = true
 		LastConfigJson = Json
 		return true
 	end
 	local Written = pcall(function()
 		writefile(ConfigFile, Json)
 	end)
+	State.ConfigOnDisk = Written
 	if Written then
 		LastConfigJson = Json
 		LogT("Config", "saved %s", ConfigFile)
@@ -481,6 +505,9 @@ function Webhook.Commit(Key)
 end
 
 function Webhook.ShouldSend(Key)
+	if not Webhook.Url() then
+		return false
+	end
 	if type(User) ~= "table" then
 		User = {}
 	end
@@ -502,6 +529,16 @@ end
 
 do
 	local Disk = ReadConfigFile()
+	local Source = ConfigFileJson()
+	if type(Disk) == "table" then
+		if type(writefile) == "function" and Source then
+			pcall(writefile, State.BackupFile, Source)
+		end
+	elseif Source then
+		Disk = ReadConfigFile(State.BackupFile)
+		LogT("Config", "%s is unreadable - %s", ConfigFile,
+			Disk and "restored the last good backup" or "no backup found, using defaults")
+	end
 	local HadFile = type(Disk) == "table"
 	if not HadFile then
 		Disk = {}
@@ -622,7 +659,7 @@ SyncConfigFile()
 
 task.spawn(function()
 	while true do
-		if LiveGenv().AAKaitunStop then
+		if LiveGenv().AAKaitunStop or State.Stopped then
 			return
 		end
 		pcall(SyncConfigFile)
@@ -633,6 +670,14 @@ end)
 local SCRIPT_URL = Env.AAKaitunUrl
 	or "https://raw.githubusercontent.com/inCythe/AnimeAdventuresKaitun/main/AnimeAdventuresKaitun.lua"
 local BootTemplate = [[
+local g = getgenv()
+local key = "AAKaitunBoot_" .. tostring(game.JobId)
+local rev = __REV__
+if (g[key] or 0) >= rev then return end
+g[key] = rev
+task.delay(10, function() g[key] = nil end)
+task.wait(1)
+if g[key] ~= rev then return end
 -- Config lives in AAKaitun_<Username>.json (source of truth); getgenv().Kaitun
 -- is merged into it on start if present. Embedded copy is a last-resort
 -- fallback for executors without a file API.
@@ -655,6 +700,10 @@ function RefreshTeleportConfig()
 	if type(queue_on_teleport) ~= "function" then
 		return
 	end
+	if State.BootRev > 0 and State.ConfigOnDisk then
+		return
+	end
+	State.BootRev += 1
 	local Cfg = type(User) == "table" and User or {}
 	local OkJson, Json = pcall(function()
 		return HttpService:JSONEncode(Cfg)
@@ -663,28 +712,23 @@ function RefreshTeleportConfig()
 		Json = "{}"
 	end
 	local Code = BootTemplate
-	Code = Code:gsub("__CFG__", function() return string.format("%q", Json) end)
+	Code = Code:gsub("__REV__", tostring(State.BootRev))
 	Code = Code:gsub("__CFG_FILE__", function() return string.format("%q", ConfigFile) end)
 	Code = Code:gsub("__URL__", function() return string.format("%q", SCRIPT_URL) end)
+	Code = Code:gsub("__CFG__", function() return string.format("%q", Json) end)
 	pcall(queue_on_teleport, Code)
 end
 pcall(RefreshTeleportConfig)
 
 
-local State = {
-	Clear = {},
-	TraitRoll = {},
-	BlackScreen = true,
-	Current = nil,
-	ChallengeFails = 0,
-	ChallengesSkippedSlot = nil,
-	DailySkippedSlot = nil,
-}
-
 local function SaveState() end
 local function LoadState() end
 
 local Util = {}
+
+function Util.Stopping()
+	return State.Stopped or Env.AAKaitunStop == true
+end
 
 function Util.Call(Timeout, Fn, ...)
 	local Args = table.pack(...)
@@ -718,7 +762,7 @@ function Util.Fire(Name, ...)
 	if not Ep or not Ep:IsA("RemoteFunction") then
 		return nil
 	end
-	local Ok, Result = pcall(Ep.InvokeServer, Ep, ...)
+	local Ok, Result = Util.Call(10, Ep.InvokeServer, Ep, ...)
 	return Ok and Result or nil
 end
 
@@ -770,9 +814,23 @@ function Util.LookAt(Position, Target)
 end
 
 local function RejoinThisPlace()
-	LogT("Lobby", "rejoining place %d to clear a stuck state", game.PlaceId)
-	pcall(function()
-		game:GetService("TeleportService"):Teleport(game.PlaceId)
+	if State.Rejoining then
+		return
+	end
+	State.Rejoining = true
+	task.spawn(function()
+		for Attempt = 1, 6 do
+			if Env.AAKaitunStop then
+				break
+			end
+			local Place = Attempt <= 2 and game.PlaceId or Config.LobbyPlaceId
+			LogT("Lobby", "rejoining place %d to clear a stuck state (try %d)", Place, Attempt)
+			pcall(function()
+				game:GetService("TeleportService"):Teleport(Place)
+			end)
+			task.wait(25)
+		end
+		State.Rejoining = false
 	end)
 end
 
@@ -1078,7 +1136,7 @@ function UI.Overlay()
 		BorderSizePixel = 0,
 		Active = false,
 	}, Gui)
-	local BackGradient = New("UIGradient", {
+	New("UIGradient", {
 		Rotation = 65,
 		Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, Theme.Back),
@@ -1086,6 +1144,15 @@ function UI.Overlay()
 			ColorSequenceKeypoint.new(1, Theme.Back),
 		}),
 	}, Back)
+
+	local Vivid = New("Frame", {
+		Name = "Vivid",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+	}, Back)
+	local VividGradient = New("UIGradient", { Rotation = 45 }, Vivid)
 
 	local Glow = New("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -1124,7 +1191,8 @@ function UI.Overlay()
 		PaddingBottom = UDim.new(0, 10),
 	}, Content)
 
-	local StatsGrid, CodesGrid, PillMax
+	local StatsGrid, CodesGrid, PillMax, Middle, ColumnsLayout
+	local Sides = {}
 
 	local TOP_MARGIN = 44
 	local BOTTOM_MARGIN = 6
@@ -1135,13 +1203,23 @@ function UI.Overlay()
 	local function Rescale()
 		local View = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
 		local Aspect = View.X / math.max(View.Y, 1)
-		local Width, CodeCols
+		local Width, CodeCols, SideWidth
 		if Aspect < 0.8 then
-			Width, CodeCols = 420, 1
-		elseif Aspect < 1.35 then
-			Width, CodeCols = 640, 3
+			Width, CodeCols, SideWidth = 420, 1, nil
+		elseif Aspect < 1.1 then
+			Width, CodeCols, SideWidth = 640, 3, nil
+		elseif Aspect < 1.6 then
+			Width, CodeCols, SideWidth = 960, 2, 200
 		else
-			Width, CodeCols = 880, 3
+			Width, CodeCols, SideWidth = 1180, 3, 230
+		end
+		if ColumnsLayout then
+			ColumnsLayout.FillDirection = SideWidth and Enum.FillDirection.Horizontal
+				or Enum.FillDirection.Vertical
+			Middle.Size = SideWidth and UDim2.new(1, -(SideWidth + 10) * 2, 0, 0) or UDim2.fromScale(1, 0)
+			for _, Side in ipairs(Sides) do
+				Side.Size = SideWidth and UDim2.fromOffset(SideWidth, 0) or UDim2.fromScale(1, 0)
+			end
 		end
 		if Content.Size.X.Offset ~= Width then
 			Content.Size = UDim2.fromOffset(Width, 0)
@@ -1214,6 +1292,15 @@ function UI.Overlay()
 		TextColor3 = Theme.Text,
 		Text = "",
 	})
+	local TraitBanner = Label(Header, {
+		LayoutOrder = 3,
+		Size = UDim2.new(1, 0, 0, 40),
+		Font = Enum.Font.GothamBlack,
+		TextScaled = true,
+		Text = "",
+		Visible = false,
+	})
+	New("UITextSizeConstraint", { MaxTextSize = 34, MinTextSize = 12 }, TraitBanner)
 
 	local PillRow = New("Frame", {
 		LayoutOrder = 2,
@@ -1261,7 +1348,24 @@ function UI.Overlay()
 		Text = "",
 	})
 
-	local function Section(Order, Title)
+	local Columns = New("Frame", {
+		LayoutOrder = 3,
+		Size = UDim2.fromScale(1, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+	}, Content)
+	Middle = New("Frame", {
+		LayoutOrder = 2,
+		Size = UDim2.fromScale(1, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+	}, Columns)
+	New("UIListLayout", {
+		Padding = UDim.new(0, 10),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, Middle)
+
+	local function Section(Order, Title, Parent)
 		local Frame = New("Frame", {
 			LayoutOrder = Order,
 			Size = UDim2.new(1, 0, 0, 0),
@@ -1269,7 +1373,7 @@ function UI.Overlay()
 			BackgroundColor3 = Theme.Panel,
 			BackgroundTransparency = 0.1,
 			BorderSizePixel = 0,
-		}, Content)
+		}, Parent or Middle)
 		Round(Frame, 16)
 		GradientStroke(Frame, 1.5)
 		New("UIPadding", {
@@ -1313,7 +1417,7 @@ function UI.Overlay()
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 		}, Frame)
-		return Body, Right
+		return Body, Right, Frame
 	end
 
 	local StatsBody = Section(3, "Account")
@@ -1497,13 +1601,63 @@ function UI.Overlay()
 	end
 
 	local ValueCompass = AddCard(1, "Compass", Icons.Compass)
-	local ValueUnique = AddCard(2, "Unique", "rbxassetid://106165041836099", true)
+	local ValueTrait = AddCard(2, "Trait", "rbxassetid://106165041836099", true)
 	local ValueGems = AddCard(3, "Gems", Icons.Gems)
 	local ValueTokens = AddCard(4, "Reroll Tokens", Icons.Rerolls)
 	local ValueRemnants = AddCard(5, "Star Remnants", Icons.Remnants)
 	local ValueLimited = AddCard(6, "Limited Remnants", Icons.Remnants)
 
-	local BarsBody = Section(4, "Progress")
+	local StatusRows = {}
+	for SideIndex, Side in ipairs({
+		{ Title = "Hunt", Order = 1, Rows = { { "Hunt", "Status" }, { "Pity", "Pity" }, { "Compass", "Compass" } } },
+		{ Title = "Up next", Order = 3, Rows = {
+			{ "Traits", "Traits" }, { "Challenges", "Challenges" }, { "Daily", "Daily reward" },
+		} },
+	}) do
+		local Body, _, Frame = Section(Side.Order, Side.Title, Columns)
+		Sides[SideIndex] = Frame
+		New("UIListLayout", {
+			Padding = UDim.new(0, 8),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}, Body)
+		for Index, Entry in ipairs(Side.Rows) do
+			local Row = New("Frame", {
+				LayoutOrder = Index,
+				Size = UDim2.new(1, 0, 0, 54),
+				BackgroundTransparency = 1,
+			}, Body)
+			Label(Row, {
+				Size = UDim2.new(1, 0, 0, 16),
+				Font = Enum.Font.GothamMedium,
+				TextSize = 11,
+				TextColor3 = Theme.Muted,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Text = Entry[2],
+			})
+			local Value = Label(Row, {
+				Position = UDim2.fromOffset(0, 17),
+				Size = UDim2.new(1, 0, 0, 36),
+				Font = Enum.Font.GothamBold,
+				TextScaled = true,
+				TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Top,
+				Text = "-",
+			})
+			New("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9 }, Value)
+			StatusRows[Entry[1]] = Value
+		end
+	end
+	ColumnsLayout = New("UIListLayout", {
+		Padding = UDim.new(0, 10),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, Columns)
+	Rescale()
+	local StatusTones = {
+		Good = Theme.Good, Bad = Theme.Bad, Wait = Theme.Warn, Active = Theme.Accent, Idle = Theme.Text,
+	}
+
+	local BarsBody = Section(5, "Progress")
 	New("UIListLayout", {
 		Padding = UDim.new(0, 8),
 		SortOrder = Enum.SortOrder.LayoutOrder,
@@ -1512,7 +1666,7 @@ function UI.Overlay()
 	local function AddBar(Order, Caption)
 		local Row = New("Frame", {
 			LayoutOrder = Order,
-			Size = UDim2.new(1, 0, 0, 34),
+			Size = UDim2.new(1, 0, 0, 38),
 			BackgroundTransparency = 1,
 		}, BarsBody)
 		Label(Row, {
@@ -1525,13 +1679,14 @@ function UI.Overlay()
 		})
 		local Track = New("Frame", {
 			Position = UDim2.fromOffset(2, 19),
-			Size = UDim2.new(1, -4, 0, 12),
+			Size = UDim2.new(1, -4, 0, 18),
 			BackgroundColor3 = Color3.fromRGB(0, 0, 38),
 			BorderSizePixel = 0,
 		}, Row)
+		Round(Track, 9)
 		New("UIStroke", {
-			Color = Color3.fromRGB(10, 10, 10),
-			Thickness = 2,
+			Color = Theme.Stroke,
+			Thickness = 1,
 			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		}, Track)
 		local Fill = New("Frame", {
@@ -1539,6 +1694,7 @@ function UI.Overlay()
 			BackgroundColor3 = Color3.new(1, 1, 1),
 			BorderSizePixel = 0,
 		}, Track)
+		Round(Fill, 9)
 		New("UIGradient", {
 			Color = ColorSequence.new({
 				ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 169, 255)),
@@ -1549,7 +1705,7 @@ function UI.Overlay()
 		local Percent = Label(Track, {
 			Size = UDim2.fromScale(1, 1),
 			Font = Enum.Font.GothamBlack,
-			TextSize = 15,
+			TextSize = 13,
 			TextColor3 = Color3.fromRGB(248, 248, 255),
 			TextXAlignment = Enum.TextXAlignment.Center,
 			Text = "",
@@ -1557,12 +1713,19 @@ function UI.Overlay()
 		})
 		New("UIStroke", {
 			Color = Color3.new(0, 0, 0),
-			Thickness = 2,
+			Thickness = 1.5,
 			ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
 		}, Percent)
+		local Shown = 0
 		return function(Fraction, Text)
 			Percent.Text = Text
-			Fill.Size = UDim2.fromScale(math.clamp(Fraction, 0, 1), 1)
+			local Target = math.clamp(Fraction, 0, 1)
+			if Target ~= Shown then
+				Shown = Target
+				TweenService:Create(Fill, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Size = UDim2.fromScale(Target, 1),
+				}):Play()
+			end
 		end
 	end
 
@@ -1594,7 +1757,7 @@ function UI.Overlay()
 			end
 		end
 		if #Entries > 0 then
-			local Body, Right = Section(5, "Redeemed codes")
+			local Body, Right = Section(6, "Redeemed codes")
 			CodeCountLabel = Right
 			CodesGrid = New("UIGridLayout", {
 				CellSize = UDim2.new(1 / 3, -4, 0, 30),
@@ -1652,8 +1815,8 @@ function UI.Overlay()
 		end
 	end
 
-	Label(Content, {
-		LayoutOrder = 6,
+	local Hint = Label(Content, {
+		LayoutOrder = 7,
 		Size = UDim2.new(1, 0, 0, 14),
 		TextSize = 11,
 		TextColor3 = Theme.Muted,
@@ -1661,74 +1824,73 @@ function UI.Overlay()
 	})
 
 	local StartedAt = tick()
-	local UniqueBack = nil
-	local BackRainbowTween = nil
+	local TraitLook = ""
+	local VividSpin = nil
+	local Outlines = {}
+	for Index, Item in ipairs({ Sub, TraitBanner, Hint }) do
+		Outlines[Index] = New("UIStroke", {
+			Color = Color3.fromRGB(10, 8, 24),
+			Thickness = 2,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+			Enabled = false,
+		}, Item)
+	end
 
-	local function SetBackRainbow(On)
-		if BackRainbowTween then
-			BackRainbowTween:Cancel()
-			BackRainbowTween = nil
-		end
-		if On then
-			local Points = {}
+	local function VividColors(TraitId)
+		local Points = {}
+		if TraitId == "unique" then
 			for _, S in ipairs(LIVE_RAINBOW) do
 				Points[#Points + 1] = ColorSequenceKeypoint.new(S[1], Color3.new(S[2], S[3], S[4]))
 			end
-			BackGradient.Color = ColorSequence.new(Points)
-			BackGradient.Rotation = 45
-			BackRainbowTween = TweenService:Create(
-				BackGradient,
+		else
+			local Seed = 0
+			for Index = 1, #TraitId do
+				Seed = (Seed * 31 + TraitId:byte(Index)) % 360
+			end
+			for Step = 0, 4 do
+				local Hue = (Seed / 360 + Step * 0.07) % 1
+				Points[#Points + 1] = ColorSequenceKeypoint.new(Step / 4, Color3.fromHSV(Hue, 0.85, 1))
+			end
+		end
+		return ColorSequence.new(Points)
+	end
+
+	local function SetTraitLook(Hit, UnitName)
+		local Look = Hit and (Hit.id .. ":" .. UnitName) or ""
+		if Look == TraitLook then
+			return
+		end
+		TraitLook = Look
+		if VividSpin then
+			VividSpin:Cancel()
+			VividSpin = nil
+		end
+		if Hit then
+			VividGradient.Color = VividColors(Hit.id)
+			VividGradient.Rotation = 45
+			VividSpin = TweenService:Create(
+				VividGradient,
 				TweenInfo.new(6, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1),
 				{ Rotation = 405 }
 			)
-			BackRainbowTween:Play()
-		else
-			BackGradient.Rotation = 65
-			BackGradient.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Theme.Back),
-				ColorSequenceKeypoint.new(0.55, Theme.Back2),
-				ColorSequenceKeypoint.new(1, Theme.Back),
-			})
+			VividSpin:Play()
+			TraitBanner.Text = ("%s got %s"):format(UnitName, tostring(Hit.label or Hit.id))
 		end
+		TraitBanner.Visible = Hit ~= nil
+		Glow.BackgroundColor3 = Hit and Color3.new(1, 1, 1) or Theme.Accent
+		Hint.TextColor3 = Hit and Theme.Text or Theme.Muted
+		for _, Outline in ipairs(Outlines) do
+			Outline.Enabled = Hit ~= nil
+		end
+		TweenService:Create(Vivid, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundTransparency = Hit and 0 or 1,
+		}):Play()
 	end
 
 	local function Fmt(Value)
 		local Str = tostring(math.floor(tonumber(Value) or 0))
 		local Out = Str:reverse():gsub("(%d%d%d)", "%1,"):reverse()
 		return (Out:gsub("^,", ""))
-	end
-
-	local function UniqueStatus()
-		local UnitId = Account.CompassUnit()
-		local HasUnique = false
-		if UnitId then
-			local Coll = Account.Collection()
-			for _, Unit in pairs(type(Coll.owned_units) == "table" and Coll.owned_units or {}) do
-				if type(Unit) == "table" and NormalizeUnit(Unit.unit_id) == NormalizeUnit(UnitId)
-					and type(Unit.traits) == "table" then
-					for _, Trait in pairs(Unit.traits) do
-						local Id = type(Trait) == "table"
-							and (Trait.id or Trait.trait_id or Trait.name) or Trait
-						if tostring(Id):lower():find("unique", 1, true) then
-							HasUnique = true
-							break
-						end
-					end
-				end
-				if HasUnique then
-					break
-				end
-			end
-			if not HasUnique then
-				local Record = State.TraitRoll and State.TraitRoll[UnitId]
-				HasUnique = Record ~= nil and Record.gotUnique == true
-			end
-		end
-		if HasUnique then
-			return "Yes", Theme.Good
-		end
-		local Count = tonumber(Account.Profile().total_trait_rerolls) or 0
-		return tostring(Count), Count > 0 and Theme.Bad or Theme.Muted
 	end
 
 	local function Pretty(Id)
@@ -1765,7 +1927,9 @@ function UI.Overlay()
 			Parts[#Parts + 1] = "Wave " .. tostring(WaveValue.Value)
 		end
 		local Current = State.Current
-		if Current and Current.Kind then
+		if State.HuntActive then
+			Parts[#Parts + 1] = "Hunting"
+		elseif Current and Current.Kind then
 			Parts[#Parts + 1] = ActivityNames[Current.Kind] or tostring(Current.Kind)
 		end
 		PillText.Text = table.concat(Parts, "   ·   ")
@@ -1793,19 +1957,36 @@ function UI.Overlay()
 		ValueTokens.Text = Fmt(Prof.trait_reroll_tokens)
 		ValueRemnants.Text = Fmt(Items.star_remnant)
 		ValueLimited.Text = Fmt(Items.star_remnant_limited)
-		local UniqueText, UniqueColor = UniqueStatus()
-		ValueUnique.Text = UniqueText
-		ValueUnique.TextColor3 = UniqueColor
+		local TraitHit = nil
+		if CompassUnit and UI.KeptTrait then
+			local Ok, Result = pcall(UI.KeptTrait, CompassUnit)
+			TraitHit = Ok and Result or nil
+		end
+		if TraitHit then
+			ValueTrait.Text = tostring(TraitHit.label or TraitHit.id)
+			ValueTrait.TextColor3 = Theme.Good
+		else
+			local Rerolls = tonumber(Prof.total_trait_rerolls) or 0
+			ValueTrait.Text = Fmt(Rerolls) .. (Rerolls == 1 and " reroll" or " rerolls")
+			ValueTrait.TextColor3 = Rerolls > 0 and Theme.Bad or Theme.Muted
+		end
+		SetTraitLook(TraitHit, CompassUnit and Pretty(Account.UnitName(CompassUnit)) or "")
 
-		local HasUnique = UniqueText == "Yes"
-		if HasUnique ~= UniqueBack then
-			UniqueBack = HasUnique
-			SetBackRainbow(HasUnique)
+		local StatusOk, Status = pcall(function()
+			return UI.Status()
+		end)
+		for Key, Value in pairs(StatusRows) do
+			local Entry = StatusOk and Status[Key] or { "Loading", "Idle" }
+			Value.Text = Entry[1]
+			Value.TextColor3 = StatusTones[Entry[2]]
 		end
 
 		local Endgame = math.max(Config.TargetLevel, 1)
 		SetLevelBar(Level / Endgame, ("Level %d [%d/%d]"):format(Level, Level, Endgame))
-		local Hunt = math.max(Config.HuntFrom, 1)
+		local HuntOk, HuntGoal = pcall(function()
+			return UI.HuntGoal()
+		end)
+		local Hunt = math.max(HuntOk and tonumber(HuntGoal) or Config.HuntFrom, 1)
 		SetGemBar(Gems / Hunt, ("Gems [%s/%s]"):format(Fmt(Gems), Fmt(Hunt)))
 	end
 
@@ -1864,7 +2045,52 @@ function UI.Overlay()
 	Round(Toggle, 17)
 	New("UIStroke", { Color = Theme.Stroke, Thickness = 1.5, Transparency = 0.1 }, Toggle)
 
+	local function Snapshot()
+		local Prof = Account.Profile()
+		local Items = type(Prof.inventory) == "table" and Prof.inventory.normal_items or nil
+		Items = type(Items) == "table" and Items or {}
+		local Wave = workspace:FindFirstChild("_wave_num")
+		local CompassUnit = Account.CompassUnit()
+		local Parts = {
+			Account.Gems(), tostring(Account.Xp()), tostring(Prof.trait_reroll_tokens),
+			tostring(Prof.total_trait_rerolls), tostring(Prof._celestial_compass_pick),
+			tostring(Items.star_remnant), tostring(Items.star_remnant_limited),
+			tostring(Items[Config.CompassId]), tostring(CompassUnit),
+			tostring(Config.Enabled), tostring(Config.TargetLevel), tostring(Config.HuntFrom),
+			tostring(State.Current and State.Current.Kind),
+			tostring(Wave and Wave:IsA("ValueBase") and Wave.Value),
+		}
+		local Pity = type(Prof.pity_data) == "table" and Prof.pity_data[Config.SummonBanner]
+		if type(Pity) == "table" then
+			Parts[#Parts + 1] = tostring(Pity.banner_id) .. ":" .. tostring(Pity.opens_since_featured)
+		end
+		for _, Key in ipairs({ "HuntActive", "DailyPending", "NormalDoneSlot", "ChallengesSkippedSlot" }) do
+			Parts[#Parts + 1] = tostring(State[Key])
+		end
+		local Redeemed = 0
+		for _ in pairs(type(Prof.redeemed_codes) == "table" and Prof.redeemed_codes or {}) do
+			Redeemed += 1
+		end
+		for _ in pairs(CodeRewarded) do
+			Redeemed += 1
+		end
+		Parts[#Parts + 1] = Redeemed
+		local Owned = Account.Collection().owned_units
+		for Uuid, Unit in pairs(type(Owned) == "table" and Owned or {}) do
+			if type(Unit) == "table" and Unit.unit_id == CompassUnit then
+				Parts[#Parts + 1] = tostring(Uuid)
+				for Key, Trait in pairs(type(Unit.traits) == "table" and Unit.traits or {}) do
+					Parts[#Parts + 1] = tostring(Key) .. "=" .. (type(Trait) == "table"
+						and tostring(Trait.trait or Trait.id) .. tostring(Trait.tier) or tostring(Trait))
+				end
+			end
+		end
+		return table.concat(Parts, "|")
+	end
+
+	local NextRedraw = 0
 	local function ApplyBlack(Value)
+		NextRedraw = 0
 		BlackOn = Value
 		Back.Visible = Value
 		pcall(function()
@@ -1886,13 +2112,27 @@ function UI.Overlay()
 	}):Play()
 
 	task.spawn(function()
-		while true do
+		local LastSnapshot = nil
+		while Gui.Parent and not Util.Stopping() do
+			local Due = os.clock() >= NextRedraw
 			if BlackOn then
-				pcall(Refresh)
-				pcall(RefreshCodes)
+				local Ok, Current = pcall(Snapshot)
+				if Due or (Ok and Current ~= LastSnapshot) then
+					LastSnapshot = Ok and Current or nil
+					pcall(Refresh)
+					pcall(RefreshCodes)
+				end
 			end
-			pcall(Rescale)
-			task.wait(1)
+			if Due then
+				NextRedraw = os.clock() + 1
+				pcall(Rescale)
+			end
+			task.wait(0.1)
+		end
+		if Gui.Parent then
+			ApplyBlack(false)
+			Gui:Destroy()
+			ToggleGui:Destroy()
 		end
 	end)
 	pcall(Refresh)
@@ -2148,8 +2388,8 @@ end
 Cinematic.HookedFn[CinematicStub] = true
 
 local function CinematicIsStub(Fn)
-	local Ok, _, Value = pcall(debug.getupvalue, Fn, 1)
-	return Ok and Value == Sentinel
+	local Ok, First, Second = pcall(debug.getupvalue, Fn, 1)
+	return Ok and (First == Sentinel or Second == Sentinel)
 end
 
 local IsLClosure = type(islclosure) == "function" and islclosure or function() return true end
@@ -2183,8 +2423,13 @@ local function CinematicScanOnce()
 	for _, Value in pairs(Gc) do
 		if type(Value) == "function" and not Cinematic.HookedFn[Value]
 			and IsLClosure(Value) then
-			local Info = debug.getinfo(Value)
-			local Name = Info and Info.name
+			local Name
+			if type(debug.getinfo) == "function" then
+				local Info = debug.getinfo(Value)
+				Name = Info and Info.name
+			else
+				Name = debug.info(Value, "n")
+			end
 			if Name and CINEMATIC_NAMES[Name] then
 				CinematicTryHook(Value, Name)
 			end
@@ -2210,6 +2455,9 @@ local function CinematicAllHooked()
 end
 
 task.spawn(function()
+	if not Config.SkipCutscenes or type(getgc) ~= "function" or type(hookfunction) ~= "function" then
+		return
+	end
 	for Attempt = 1, CINEMATIC_ATTEMPTS do
 		CinematicScanOnce()
 		if CinematicAllHooked() then
@@ -2986,7 +3234,11 @@ local function TraitLookup()
 			end
 		end
 	end
-	return TraitCatalog
+	local Catalog = TraitCatalog
+	if next(Catalog) == nil then
+		TraitCatalog = nil
+	end
+	return Catalog
 end
 
 local function NormTrait(Value)
@@ -2994,15 +3246,6 @@ local function NormTrait(Value)
 	Text = Text:gsub("^%s+", "")
 	Text = Text:gsub("%s+$", "")
 	return Text
-end
-
-local function TraitCopy(UnitId)
-	for Uuid, Unit in pairs(Account.Collection().owned_units or {}) do
-		if type(Unit) == "table" and NormTrait(Unit.unit_id) == NormTrait(UnitId) then
-			return { Uuid = tostring(Uuid), Unit = Unit }
-		end
-	end
-	return nil
 end
 
 local function UnitTraitList(Unit)
@@ -3133,9 +3376,17 @@ function Webhook.Post(Url, Body)
 				Headers = { ["Content-Type"] = "application/json" },
 				Body = Body,
 			})
-			local Status = type(Resp) == "table" and tonumber(Resp.StatusCode) or nil
+			local Status = OkReq and type(Resp) == "table" and tonumber(Resp.StatusCode) or nil
 			if OkReq and (not Status or (Status >= 200 and Status < 300)) then
 				return true, Entry[1]
+			end
+			if Status == 429 then
+				local Headers = type(Resp.Headers) == "table" and Resp.Headers or {}
+				local After = tonumber(Headers["Retry-After"] or Headers["retry-after"])
+				return false, "rate limited", After or 5, false
+			end
+			if Status and Status >= 400 and Status < 500 then
+				return false, "HTTP " .. Status, nil, true
 			end
 		end
 	end
@@ -3145,7 +3396,7 @@ function Webhook.Post(Url, Body)
 	if OkPost then
 		return true, "HttpService"
 	end
-	return false, nil
+	return false, "no response", nil, false
 end
 
 Webhook.Queue = {}
@@ -3170,11 +3421,19 @@ function Webhook.Send(Payload)
 		task.spawn(function()
 			while #Queue > 0 do
 				local Item = table.remove(Queue, 1)
-				local Posted, Name = Webhook.Post(Item.Url, Item.Body)
-				if Posted then
-					LogT("Webhook", "sent via %s", tostring(Name))
-				else
-					LogT("Webhook", "send failed - check the URL and the executor's HTTP access")
+				for Try = 1, 5 do
+					local Posted, Info, After, Permanent = Webhook.Post(Item.Url, Item.Body)
+					if Posted then
+						LogT("Webhook", "sent via %s", tostring(Info))
+						break
+					end
+					if Permanent or Try == 5 then
+						LogT("Webhook", "send failed (%s) - check the URL and the executor's HTTP access",
+							tostring(Info))
+						break
+					end
+					LogT("Webhook", "send failed (%s) - retrying", tostring(Info))
+					task.wait(math.clamp(After or 2 ^ Try, 1, 60))
 				end
 				task.wait(0.6)
 			end
@@ -3357,12 +3616,65 @@ local function KeptTrait(List)
 	for _, Name in ipairs(Config.TraitKeep or {}) do
 		Keep[NormTrait(Name)] = true
 	end
+	local Lookup = TraitLookup()
 	for _, Trait in ipairs(List) do
-		if Keep[Trait.id] then
+		if Keep[Trait.id] or Keep[NormTrait(Lookup[Trait.id])] then
 			return Trait
 		end
 	end
 	return nil
+end
+
+local function TraitCopy(UnitId, Uuid)
+	local Owned = Account.Collection().owned_units or {}
+	if Uuid then
+		local Unit = Owned[Uuid]
+		return type(Unit) == "table" and { Uuid = Uuid, Unit = Unit } or nil
+	end
+	local Best
+	for Key, Unit in pairs(Owned) do
+		if type(Unit) == "table" and NormTrait(Unit.unit_id) == NormTrait(UnitId) then
+			local Copy = {
+				Uuid = tostring(Key),
+				Unit = Unit,
+				Kept = KeptTrait(UnitTraitList(Unit)) ~= nil,
+				Xp = tonumber(Unit.xp) or 0,
+			}
+			local Better = not Best
+			if Best then
+				if Copy.Kept ~= Best.Kept then
+					Better = Copy.Kept
+				elseif Copy.Xp ~= Best.Xp then
+					Better = Copy.Xp > Best.Xp
+				else
+					Better = Copy.Uuid < Best.Uuid
+				end
+			end
+			if Better then
+				Best = Copy
+			end
+		end
+	end
+	return Best
+end
+
+function UI.KeptTrait(UnitId)
+	UnitId = Account.UnitId(UnitId)
+	local TraitId = nil
+	local Copy = TraitCopy(UnitId)
+	if Copy then
+		local Hit = KeptTrait(UnitTraitList(Copy.Unit))
+		TraitId = Hit and Hit.id
+	else
+		local Saved = State.TraitRoll and State.TraitRoll[UnitId]
+		if Saved and Saved.doneAt then
+			TraitId = Saved.keptId or (Saved.gotUnique and "unique") or nil
+		end
+	end
+	if not TraitId then
+		return nil
+	end
+	return { id = TraitId, label = TraitLookup()[TraitId] or TraitId }
 end
 
 local function TraitResources()
@@ -3467,7 +3779,7 @@ function Lobby.AutoRollTraits(UnitId)
 	local Hit = KeptTrait(Current)
 	if Hit then
 		State.TraitRoll[UnitId] = {
-			doneAt = os.time(), gotUnique = Hit.id == "unique",
+			doneAt = os.time(), gotUnique = Hit.id == "unique", keptId = Hit.id,
 			traits = TraitLabels(Current), rolls = 0,
 		}
 		SaveState()
@@ -3483,7 +3795,7 @@ function Lobby.AutoRollTraits(UnitId)
 
 	local Rolls, GotUnique = 0, false
 	while true do
-		Copy = TraitCopy(UnitId) or Copy
+		Copy = TraitCopy(UnitId, Uuid) or Copy
 		Current = UnitTraitList(Copy.Unit)
 		Hit = KeptTrait(Current)
 		if Hit then
@@ -3493,7 +3805,7 @@ function Lobby.AutoRollTraits(UnitId)
 
 		local Res = TraitResources()
 		local Source = NextTraitSource(Res, Exhausted, UnitId)
-		if not Source then
+		if not Source or Util.Stopping() then
 			break
 		end
 
@@ -3504,16 +3816,20 @@ function Lobby.AutoRollTraits(UnitId)
 		local Landed = Ok and Result ~= false
 		if Landed then
 			local Changed = false
+			local SpentAt
 			local Deadline = os.clock() + Config.TraitChangeTimeout
 			repeat
 				task.wait(0.1)
-				local Fresh = TraitCopy(UnitId)
-				local FreshList = Fresh and UnitTraitList(Fresh.Unit) or {}
+				local Fresh = TraitCopy(UnitId, Uuid)
 				local NowRes = TraitResources()
-				Changed = (TraitSignature(FreshList) ~= BeforeSig)
-					or ((tonumber(NowRes[Source]) or 0) <= BeforeLeft - Cost)
+				if Fresh and TraitSignature(UnitTraitList(Fresh.Unit)) ~= BeforeSig then
+					Changed = true
+				elseif (tonumber(NowRes[Source]) or 0) <= BeforeLeft - Cost then
+					SpentAt = SpentAt or os.clock()
+					Changed = os.clock() - SpentAt >= 1
+				end
 			until Changed or os.clock() >= Deadline
-			Landed = Changed
+			Landed = Changed or SpentAt ~= nil
 		end
 		if not Landed then
 			Exhausted[Source] = true
@@ -3523,7 +3839,7 @@ function Lobby.AutoRollTraits(UnitId)
 		end
 
 		Rolls += 1
-		Copy = TraitCopy(UnitId) or Copy
+		Copy = TraitCopy(UnitId, Uuid) or Copy
 		Current = UnitTraitList(Copy.Unit)
 		NoteTraits(Rolls, Current)
 		Hit = KeptTrait(Current)
@@ -3534,7 +3850,7 @@ function Lobby.AutoRollTraits(UnitId)
 		task.wait(Config.TraitRollDelay)
 	end
 
-	Copy = TraitCopy(UnitId) or Copy
+	Copy = TraitCopy(UnitId, Uuid) or Copy
 	Current = UnitTraitList(Copy.Unit)
 	Hit = KeptTrait(Current)
 	NoteTraits(Rolls, Current)
@@ -3547,6 +3863,7 @@ function Lobby.AutoRollTraits(UnitId)
 	}
 	if Hit then
 		Record.doneAt = os.time()
+		Record.keptId = Hit.id
 	end
 	State.TraitRoll[UnitId] = Record
 	SaveState()
@@ -3666,6 +3983,10 @@ function Lobby.AutoSell()
 	for _, Uuid in pairs(Coll.equipped_units or {}) do
 		Equipped[tostring(Uuid)] = true
 	end
+	if next(Equipped) == nil then
+		LogT("Sell", "nothing equipped - skipping sell so the team is not sold")
+		return
+	end
 
 	local KeepIds = {}
 	local Compass = Account.CompassUnit()
@@ -3684,7 +4005,7 @@ function Lobby.AutoSell()
 			local Def = Id and Units[Id] or nil
 			local Rarity = type(Def) == "table" and type(Def.rarity) == "string"
 				and Def.rarity:lower() or ""
-			if PROTECTED_RARITIES[Rarity] then
+			if type(Def) ~= "table" or PROTECTED_RARITIES[Rarity] then
 				continue
 			end
 			if UnitLevelOf(Unit) > 1 or Unit._locked == true or Equipped[UuidString] then
@@ -3807,6 +4128,21 @@ function Lobby.UseCompass(Force)
 	return false
 end
 
+Lobby.SocialAttempts = 0
+Lobby.CompassGaveUp = false
+
+function Lobby.NeedSocial()
+	return Config.JoinGroup and not HasCompassItem() and not CompassDone()
+end
+
+function Lobby.TrySocial()
+	Lobby.SocialAttempts += 1
+	local Ok, Err = pcall(GroupAndFavorite)
+	if not Ok then
+		LogT("Group", "compass code flow failed: %s", tostring(Err))
+	end
+end
+
 Lobby.Compass = function()
 	return Lobby.UseCompass(false)
 end
@@ -3842,7 +4178,6 @@ local function SellAfterSummon(HatchBefore, CountBefore)
 	Lobby.AutoSell()
 end
 
-local LastHuntTimeLog = 0
 local function ServerMinute()
 	local Ok, Server = pcall(function()
 		return workspace:GetServerTimeNow()
@@ -3856,21 +4191,60 @@ local function ResetMinuteOk()
 	return Minute == 0 or Minute == 30
 end
 
-local function HuntTimeOk()
-	local Minute, Hour = ServerMinute()
-	if Minute >= 1 and Minute <= 40 then
-		return true
+Lobby.RollSeconds = 5
+Lobby.HuntHour = nil
+
+function Lobby.Pity()
+	local Ok, Server = pcall(function()
+		return workspace:GetServerTimeNow()
+	end)
+	local Now = (Ok and tonumber(Server)) and Server or os.time()
+	local Hour = math.floor(Now / 3600)
+	local Banner = Banners[Config.SummonBanner] or {}
+	local Featured = tonumber(Banner._show_featured_pity)
+	local Goal = Featured or tonumber(Banner._show_mythic_pity) or 400
+	local All = Account.Profile().pity_data
+	local Data = type(All) == "table" and All[Config.SummonBanner] or nil
+	local Count = 0
+	if type(Data) == "table"
+		and (Banner._pity_dont_reset or tostring(Data.banner_id) == tostring(Hour)) then
+		Count = tonumber(Featured and Data.opens_since_featured or Data.opens_since_mythic) or 0
 	end
-	if os.clock() - LastHuntTimeLog > 60 then
-		LastHuntTimeLog = os.clock()
-		LogT("Hunt", "waiting for 01-40 (server %02d:%02d)", Hour, Minute)
-	end
-	return false
+	return Count, Goal, Hour, 3600 - Now % 3600
 end
 
--- AAKaitunHunting BoolValue: true from the moment a hunt starts until the
--- compass unit is actually obtained. While it is true the hunt keeps going
--- past the 01-40 window (started at :39 -> still rolling at :41)
+function Lobby.HuntCost()
+	local Count, Goal, Hour, Left = Lobby.Pity()
+	local Banner = Banners[Config.SummonBanner] or {}
+	local Pull = tonumber(Banner.gem_cost) or 50
+	local Rolls = math.max(math.ceil((Goal - Count) / 10), 1)
+	local Needed = math.max(Rolls * Pull * 10 + Config.KeepGems, Config.HuntFrom - Count * Pull)
+	return Needed, Rolls, Count, Hour, Left
+end
+
+function Lobby.HuntState()
+	local Target = Account.CompassUnit()
+	if not Target then
+		return false, "off"
+	elseif Account.HasUnit(Target) then
+		return false, "owned"
+	elseif not CompassPickSet() then
+		return false, "compass"
+	elseif os.clock() < Lobby.HuntPausedUntil then
+		return false, "paused"
+	end
+	local Needed, Rolls, Count, Hour, Left = Lobby.HuntCost()
+	if Account.Gems() < Needed then
+		return false, "gems"
+	end
+	local Minute = ServerMinute()
+	local Started = Count >= 20 or Lobby.HuntHour == Hour
+	if Minute < 1 or (Minute > 40 and not Started) or Left < Rolls * Lobby.RollSeconds + 60 then
+		return false, "window"
+	end
+	return true, "ready"
+end
+
 local HuntingValue
 local function HuntingFlag()
 	if HuntingValue and HuntingValue.Parent then
@@ -3900,6 +4274,8 @@ function Lobby.SetHunting(On)
 	return Want
 end
 
+Lobby.HuntPausedUntil = 0
+
 local SUMMON_MIN_UNITS = 6
 
 function Lobby.SummonOnce()
@@ -3911,7 +4287,8 @@ function Lobby.SummonOnce()
 		LogT("Summon", "%d units owned - slots filled, skipping summon", Count)
 		return
 	end
-	if Account.CompassUnit() and HasCompassItem() and not CompassDone() then
+	if Account.CompassUnit() and HasCompassItem() and not CompassDone()
+		and not Lobby.CompassGaveUp then
 		Log("compass not used yet - deferring the first summon to the next planner tick")
 		return
 	end
@@ -3965,24 +4342,11 @@ end
 
 
 function Lobby.NeedHunt()
-	local Target = Lobby.HuntTarget()
-	if not Target or Account.HasUnit(Target) then
-		-- target obtained (or unknown): the hunt is over
+	local Ready, Reason = Lobby.HuntState()
+	if Reason == "off" or Reason == "owned" then
 		Lobby.SetHunting(false)
-		return false
 	end
-	-- a hunt already in progress never stops for the clock - it runs
-	-- until the compass unit is obtained (pauses only while it cannot
-	-- afford the next 10x)
-	if Lobby.Hunting() then
-		local Banner = Banners[Config.SummonBanner] or {}
-		local Cost = (tonumber(Banner.gem_cost) or 50) * 10
-		return Account.Gems() - Cost >= Config.KeepGems
-	end
-	if not HuntTimeOk() then
-		return false
-	end
-	return Account.Gems() >= Config.HuntFrom
+	return Ready
 end
 
 function Webhook.HuntUnit(Target, Rolls, Spent)
@@ -4007,47 +4371,85 @@ end
 
 function Lobby.Hunt()
 	local Target = Lobby.HuntTarget()
-	if not Target then
+	local Ready, Reason = Lobby.HuntState()
+	if not Ready then
+		LogT("Hunt", "not starting: %s", Reason)
 		return false
 	end
-	local Banner = Banners[Config.SummonBanner] or {}
-	local Cost = (tonumber(Banner.gem_cost) or 50) * 10
-	local Rolls = 0
+	local Rolls, Ignored = 0, 0
 	local StartGems = Account.Gems()
 	local LastHatch, LastCount = HatchFingerprint(), OwnedCount()
-	LogT("Hunt", "hunting %s with %d gems", Account.UnitName(Target), Account.Gems())
+	local Needed, RollsLeft, Count, Hour = Lobby.HuntCost()
+	LogT("Hunt", "hunting %s with %d gems | pity %d | up to %d x10 (%d gems)",
+		Account.UnitName(Target), StartGems, Count, RollsLeft, Needed)
+	Lobby.HuntHour = Hour
+	Lobby.LastRollAt = os.clock()
+	State.HuntActive = true
 	Lobby.SetHunting(true)
-	while Rolls < Config.MaxHuntRolls do
-		if Account.HasUnit(Target) then
-			LogT("Hunt", "got %s after %d roll(s)", Account.UnitName(Target), Rolls)
-			Lobby.SetHunting(false)
-			SellAfterSummon(LastHatch, LastCount)
-			Webhook.HuntUnit(Target, Rolls, StartGems - Account.Gems())
-			if Lobby.CanRollTraits() then
-				Lobby.AutoRollTraits(Target)
-			end
-			return true
+	while Rolls < Config.MaxHuntRolls and not Util.Stopping() do
+		if not Account.HasUnit(Target) and not CompassPickSet() then
+			local Deadline = os.clock() + 6
+			repeat
+				task.wait(0.2)
+			until Account.HasUnit(Target) or os.clock() >= Deadline
 		end
-		if Account.Gems() - Cost < Config.KeepGems then
+		Ready, Reason = Lobby.HuntState()
+		if not Ready then
 			break
 		end
-		local Before = Account.Gems()
-		LastHatch, LastCount = HatchFingerprint(), OwnedCount()
+		local Started = os.clock()
+		local Before, PityBefore = Account.Gems(), Lobby.Pity()
 		Util.Call(5, InvokeServer, "buy_from_banner", Config.SummonBanner, "gems10")
 		local Deadline = os.clock() + 5
 		repeat
-			task.wait(0.2)
+			task.wait(0.1)
 		until Account.Gems() < Before or Account.HasUnit(Target) or os.clock() >= Deadline
 		if Account.Gems() < Before then
 			Rolls += 1
-			SellAfterSummon(LastHatch, LastCount)
-			LastHatch, LastCount = HatchFingerprint(), OwnedCount()
+			Ignored = 0
+			Lobby.LastRollAt = os.clock()
+			Deadline = os.clock() + 4
+			while Lobby.Pity() == PityBefore and not Account.HasUnit(Target)
+				and os.clock() < Deadline do
+				task.wait(0.1)
+			end
+			if Rolls % 5 == 0 then
+				SellAfterSummon(LastHatch, LastCount)
+				LastHatch, LastCount = HatchFingerprint(), OwnedCount()
+			end
+			Lobby.RollSeconds = Lobby.RollSeconds * 0.8 + (os.clock() - Started) * 0.2
 		else
+			Ignored += 1
+			if Ignored == 1 or Ignored == 4 then
+				Lobby.AutoSell()
+			elseif Ignored >= 8 then
+				Lobby.HuntPausedUntil = os.clock() + 60
+				LogT("Hunt", "%s ignored %d summons in a row - pausing the hunt for 1 minute",
+					tostring(Config.SummonBanner), Ignored)
+				Reason = "paused"
+				break
+			end
 			task.wait(1)
 		end
 	end
-	LogT("Hunt", "stopped after %d roll(s), %d gems left", Rolls, Account.Gems())
-	return false
+	State.HuntActive = false
+	Lobby.EnteredAt = os.clock()
+	Lobby.SetHunting(false)
+	local Got = Account.HasUnit(Target)
+	if Got then
+		LogT("Hunt", "got %s after %d roll(s)", Account.UnitName(Target), Rolls)
+		Webhook.HuntUnit(Target, Rolls, StartGems - Account.Gems())
+	else
+		LogT("Hunt", "stopped after %d roll(s): %s | pity %d | %d gems left",
+			Rolls, tostring(Reason), (Lobby.Pity()), Account.Gems())
+	end
+	if Rolls % 5 ~= 0 then
+		SellAfterSummon(LastHatch, LastCount)
+	end
+	if Got and Lobby.CanRollTraits() then
+		Lobby.AutoRollTraits(Target)
+	end
+	return Got
 end
 
 Webhook.LastCheck = 0
@@ -4235,11 +4637,12 @@ function Lobby.EquipTeam()
 
 	local OwnedFarms = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
-		if type(Unit) == "table" and type(Unit.unit_id) == "string" and IsFarm(Unit.unit_id) then
-			OwnedFarms[#OwnedFarms + 1] = Unit.unit_id
+		if type(Unit) == "table" and type(Unit.unit_id) == "string"
+			and not Used[Unit.unit_id] and IsFarm(Unit.unit_id) then
+			OwnedFarms[Unit.unit_id] = true
 		end
 	end
-	local ReserveFarm = math.min(#OwnedFarms, math.max(0, Slots - #Want))
+	local ReserveFarm = math.min(Util.Count(OwnedFarms), math.max(0, Slots - #Want))
 
 	local Ranked = {}
 	for _, Unit in pairs(Account.Collection().owned_units or {}) do
@@ -4256,6 +4659,12 @@ function Lobby.EquipTeam()
 			break
 		end
 		Add(Entry.Id)
+	end
+
+	for _, Id in ipairs(type(Config.Team) == "table" and Config.Team or {}) do
+		if IsFarm(Account.UnitId(Id)) then
+			Add(Id)
+		end
 	end
 
 	local FarmRanked = {}
@@ -4311,9 +4720,7 @@ function Lobby.EquipTeam()
 
 	local UnequipAll = Util.Endpoint("unequip_all")
 	if UnequipAll and UnequipAll:IsA("RemoteFunction") then
-		pcall(function()
-			UnequipAll:InvokeServer()
-		end)
+		Util.Call(10, UnequipAll.InvokeServer, UnequipAll)
 	else
 		for Uuid in pairs(EquippedSet()) do
 			Util.Call(10, InvokeServer, "unequip_unit", Uuid)
@@ -4621,6 +5028,9 @@ local function JoinSolo(LevelId, Difficulty, SkipWorld)
 	Lobby.LastJoinAttempt = os.clock()
 	local FriendsOnly = Config.FriendsOnly ~= false
 	for Attempt = 1, 3 do
+		if Util.Stopping() then
+			break
+		end
 		local Model = EnsureLobby(LevelId)
 		if not Model then
 			Log("no free lobby available for %s", tostring(LevelId))
@@ -4666,16 +5076,19 @@ local function JoinSolo(LevelId, Difficulty, SkipWorld)
 				task.wait(0.5)
 				continue
 			end
-			local Started = Util.Invoke("request_start_game", LobbyId)
+			local Reply, Sent = Util.Invoke("request_start_game", LobbyId)
+			local Started = Sent and Reply ~= false and type(Reply) ~= "string"
+			local Teleporting = Model:FindFirstChild("Teleporting")
 			local WaitEnd = os.clock() + 3
-			while os.clock() < WaitEnd and Loader.IsLobby do
+			while not Started and os.clock() < WaitEnd and Loader.IsLobby do
 				task.wait(0.2)
+				Started = Teleporting ~= nil and Teleporting:IsA("ValueBase") and Teleporting.Value == true
 			end
 			if not Loader.IsLobby or Started then
 				Log("starting %s", LevelId)
 				return true
 			end
-			Log("start refused - releasing the lobby")
+			Log("start refused (%s) - releasing the lobby", tostring(Reply))
 		else
 			Log("lock refused - releasing the lobby and trying another one")
 		end
@@ -4820,8 +5233,6 @@ local function ChallengesEnabled()
 	if Config.DoChallenges ~= true then
 		return false
 	end
-	-- repeated join failures: sit challenges out for this 30-minute slot so
-	-- story / infinite keep running instead of the loop blocking on them
 	if State.ChallengesSkippedSlot ~= nil and State.ChallengesSkippedSlot == Lobby.Slot() then
 		return false
 	end
@@ -4845,7 +5256,8 @@ function Lobby.DailyChallengePending()
 			if Level < Def.MinLevel then
 				return false
 			end
-			return Lobby.ChallengeUuid(Def) ~= nil
+			State.DailyPending = Lobby.ChallengeUuid(Def) ~= nil
+			return State.DailyPending
 		end
 	end
 	return false
@@ -4883,6 +5295,10 @@ function Lobby.JoinChallenge(Def, Uuid)
 	SaveState()
 
 	for Attempt = 1, Config.MatchmakingRetries do
+		if Util.Stopping() then
+			State.Current = nil
+			return false
+		end
 		Log("queueing %s (%d/%d)", Def.Label, Attempt, Config.MatchmakingRetries)
 		Util.Invoke("request_matchmaking", Def.LevelId)
 		local ConfirmEnd = os.clock() + QUEUE_CONFIRM_TIMEOUT
@@ -4942,6 +5358,9 @@ local function PickChallenge(Level)
 				if Uuid then
 					Cleared = Cleared or ChallengeCleared(Def, Uuid)
 				end
+				if Uuid and Def.Mode == "normal" then
+					State.NormalDoneSlot = Cleared and Lobby.Slot() or nil
+				end
 				if Uuid and not Cleared then
 					return Def, Uuid, true
 				end
@@ -4951,16 +5370,118 @@ local function PickChallenge(Level)
 	return nil, nil, Reachable
 end
 
+function UI.HuntGoal()
+	return (Lobby.HuntCost())
+end
+
+function UI.Status()
+	local function Clock(Seconds)
+		Seconds = math.max(math.floor(Seconds), 0)
+		if Seconds >= 3600 then
+			return ("%dh %02dm"):format(Seconds // 3600, Seconds % 3600 // 60)
+		end
+		return ("%02d:%02d"):format(Seconds // 60, Seconds % 60)
+	end
+	local Out = {}
+	local Target = Account.CompassUnit()
+	local Name = Target and Account.UnitName(Target) or "unit"
+	local Needed, Rolls, Count, _, Left = Lobby.HuntCost()
+	local _, Goal = Lobby.Pity()
+	local Ready, Reason = Lobby.HuntState()
+	local Level = Account.Level()
+	local Owned = Reason == "owned"
+
+	if State.HuntActive then
+		Out.Hunt = { ("Rolling for %s, up to %d x10 left"):format(Name, Rolls), "Active" }
+	elseif Reason == "off" then
+		Out.Hunt = { "Off", "Idle" }
+	elseif Owned then
+		Out.Hunt = { ("Got %s"):format(Name), "Good" }
+	elseif Reason == "compass" then
+		Out.Hunt = { "Waiting for the compass pick", "Bad" }
+	elseif Reason == "paused" then
+		Out.Hunt = { ("Summons ignored, retry in %s"):format(Clock(Lobby.HuntPausedUntil - os.clock())), "Bad" }
+	elseif Reason == "gems" then
+		Out.Hunt = { ("Needs %s more gems"):format(Webhook.Number(Needed - Account.Gems())), "Wait" }
+	elseif Reason == "window" then
+		local Minute = ServerMinute()
+		Out.Hunt = { ("Starts in %s"):format(Clock(Minute < 1 and Left - 3540 or Left + 60)), "Wait" }
+	else
+		Out.Hunt = { Ready and Loader.IsLobby and "Starting now" or "Ready, starts after this match", "Active" }
+	end
+
+	Out.Pity = { ("%d / %d, new banner in %s"):format(Count, Goal, Clock(Left)), "Idle" }
+
+	if Owned then
+		Out.Compass = { "Done", "Good" }
+	elseif CompassPickSet() then
+		Out.Compass = { ("Set to %s"):format(Name), "Good" }
+	else
+		Out.Compass = { HasCompassItem() and "Ready to use" or "Waiting for the compass", "Wait" }
+	end
+
+	local Record = Target and State.TraitRoll and State.TraitRoll[Target]
+	local Hit = Target and UI.KeptTrait(Target)
+	if not AutoTraitEnabled() then
+		Out.Traits = { "Off", "Idle" }
+	elseif Hit or (Record and Record.doneAt) then
+		Out.Traits = { Hit and ("Got %s"):format(Hit.label) or "Done", "Good" }
+	elseif not Owned then
+		Out.Traits = { ("After getting %s"):format(Name), "Wait" }
+	elseif Level < Config.TargetLevel then
+		Out.Traits = { ("At level %d, now %d"):format(Config.TargetLevel, Level), "Wait" }
+	elseif not Lobby.NeedTraitRoll() then
+		Out.Traits = { "Out of rerolls", "Wait" }
+	elseif State.DailyPending then
+		Out.Traits = { "After the daily challenge", "Wait" }
+	else
+		Out.Traits = { Loader.IsLobby and "Rolling next" or "Ready, rolls in the lobby", "Active" }
+	end
+
+	local SlotLeft = Left % 1800
+	if Config.DoChallenges ~= true then
+		Out.Challenges = { "Off", "Idle" }
+	elseif State.Current and State.Current.Kind == "challenge" then
+		Out.Challenges = { "In progress", "Active" }
+	elseif Config.ChallengesOnlyAfterCompass and not Owned then
+		Out.Challenges = { ("After getting %s"):format(Name), "Wait" }
+	elseif Level < Config.NormalChallengeLevel then
+		Out.Challenges = { ("At level %d, now %d"):format(Config.NormalChallengeLevel, Level), "Wait" }
+	elseif State.ChallengesSkippedSlot ~= nil and State.ChallengesSkippedSlot == Lobby.Slot() then
+		Out.Challenges = { ("Join failed, retry in %s"):format(Clock(SlotLeft)), "Bad" }
+	elseif State.DailyPending and State.DailySkippedSlot ~= Lobby.Slot() then
+		Out.Challenges = { "Daily is next", "Wait" }
+	elseif State.NormalDoneSlot ~= nil and State.NormalDoneSlot == Lobby.Slot() then
+		Out.Challenges = { ("Done, next in %s"):format(Clock(SlotLeft)), "Good" }
+	else
+		Out.Challenges = { "Normal is pending", "Wait" }
+	end
+
+	local Last = tonumber(Account.Profile().last_daily_reward_claimed_time) or 0
+	local DailyLeft = Last + (tonumber(GameplaySettings.DAILY_REWARD_WAIT) or 82800) - os.time()
+	if Config.Claims == false then
+		Out.Daily = { "Off", "Idle" }
+	elseif DailyLeft > 0 then
+		Out.Daily = { ("Claimed, next in %s"):format(Clock(DailyLeft)), "Good" }
+	else
+		Out.Daily = { "Ready, claims in the lobby", "Wait" }
+	end
+	return Out
+end
+
 function Lobby.Plan()
 	local Level = Account.Level()
-	Log("level %d | gems %d | hunt %s", Level, Account.Gems(),
-		State.HuntDone and "done" or "pending")
+	Log("level %d | gems %d | hunt %s", Level, Account.Gems(), select(2, Lobby.HuntState()))
 
-	if not HasCompassInInventory() and not CompassPickSet() and not CompassUnitOwned() then
-		GroupAndFavorite()
+	if Lobby.NeedSocial() then
+		Lobby.TrySocial()
 		return "social"
 	end
 
+	local Target = Lobby.HuntTarget()
+	if Target and not Account.HasUnit(Target) and not CompassPickSet() and HasCompassItem() then
+		Lobby.UseCompass(false)
+	end
 	if Lobby.NeedHunt() then
 		if Lobby.Hunt() then
 			Lobby.EquipTeam()
@@ -5011,7 +5532,7 @@ end
 
 function Lobby.Wait()
 	local Started = os.clock()
-	while Loader.IsLobby do
+	while Loader.IsLobby and not Util.Stopping() do
 		if Lobby.Queued() then
 			if os.clock() - Started >= Config.QueueTimeout then
 				Log("queue timed out after %ds - leaving matchmaking", Config.QueueTimeout)
@@ -5068,19 +5589,16 @@ local BootstrapDone = false
 local EquipDone = false
 local SellDone = false
 local EquipAttempts = 0
-local SocialAttempts = 0
 local CompassAttempts = 0
 
 function Lobby.Bootstrap()
 	if BootstrapDone then
 		return true
 	end
-	if Config.JoinGroup and not HasCompassItem()
-		and not CompassPickSet() and not CompassUnitOwned() then
-		SocialAttempts += 1
-		GroupAndFavorite()
+	if Lobby.NeedSocial() then
+		Lobby.TrySocial()
 		if not HasCompassItem() and not CompassDone() then
-			if SocialAttempts >= 3 then
+			if Lobby.SocialAttempts >= 3 then
 				LogT("Compass", "item still missing after 3 attempts - continuing")
 			else
 				return false
@@ -5092,6 +5610,7 @@ function Lobby.Bootstrap()
 		Lobby.UseCompass(true)
 		if HasCompassItem() and not CompassDone() then
 			if CompassAttempts >= 5 then
+				Lobby.CompassGaveUp = true
 				LogT("Compass", "pick still %s - continuing",
 					tostring(Account.Profile()._celestial_compass_pick))
 			else
@@ -5130,23 +5649,23 @@ end
 
 function Lobby.Run()
 	LogT("Lobby", "mode")
-	local Ok, Reason = Lobby.WaitReady()
-	if not Ok then
-		warn("[AA Kaitun] lobby stuck loading (%s) - teleporting to place %d",
-			tostring(Reason), game.PlaceId)
-		pcall(function()
-			game:GetService("TeleportService"):Teleport(game.PlaceId)
-		end)
-		return
+	while true do
+		local Ok, Reason = Lobby.WaitReady()
+		if Ok then
+			break
+		end
+		if Util.Stopping() then
+			return
+		end
+		warn(("[AA Kaitun] lobby stuck loading (%s) - rejoining"):format(tostring(Reason)))
+		RejoinThisPlace()
 	end
 	do
 		local Root = ReplicatedStorage:FindFirstChild("endpoints")
 		local Events = Root and Root:FindFirstChild("client_to_server")
 		local Event = Events and Events:FindFirstChild("ds_nt")
 		if Event and Event:IsA("RemoteFunction") then
-			local Ok, Err = pcall(function()
-				return Event:InvokeServer()
-			end)
+			local Ok, Err = Util.Call(10, Event.InvokeServer, Event)
 			if not Ok then
 				Log("ds_nt failed: %s", tostring(Err))
 			end
@@ -5158,28 +5677,40 @@ function Lobby.Run()
 		UI.Overlay()
 	end
 
-	GroupAndFavorite()
-	Lobby.RedeemCodes()
-	Lobby.Claims()
-	Lobby.Bootstrap()
+	if Lobby.NeedSocial() then
+		Lobby.TrySocial()
+	end
+	for _, Step in ipairs({ Lobby.RedeemCodes, Lobby.Claims, Lobby.Bootstrap }) do
+		if Util.Stopping() then
+			return
+		end
+		local Ok, Err = pcall(Step)
+		if not Ok then
+			Log("lobby step error: %s", tostring(Err))
+		end
+	end
 
 	Lobby.EnteredAt = os.clock()
 	Lobby.LastJoinAttempt = 0
 	task.spawn(function()
-		while Loader.IsLobby do
+		while Loader.IsLobby and not Util.Stopping() do
 			local Now = os.clock()
-			if not Env.AAKaitunStop then
+			local Rolling = State.HuntActive and Now - (Lobby.LastRollAt or 0) < 60
+			if not State.Rejoining and not Rolling then
 				if Now - Lobby.EnteredAt >= Config.JoinTimeout then
 					LogT("Lobby", "stuck in lobby for %ds with no match - rejoining place",
 						Config.JoinTimeout)
+					Lobby.EnteredAt = os.clock()
+					Lobby.LastJoinAttempt = 0
 					RejoinThisPlace()
-					return
 				end
+				Now = os.clock()
 				if Lobby.LastJoinAttempt > 0
 					and Now - Lobby.LastJoinAttempt >= Config.JoinTimeout then
 					LogT("Lobby", "no match joined in %ds - rejoining place", Config.JoinTimeout)
+					Lobby.EnteredAt = os.clock()
+					Lobby.LastJoinAttempt = 0
 					RejoinThisPlace()
-					return
 				end
 			end
 			task.wait(2)
@@ -5197,7 +5728,11 @@ function Lobby.Run()
 			return
 		end
 		pcall(Webhook.Check)
-		if not Lobby.Bootstrap() then
+		local Booted, Ready = pcall(Lobby.Bootstrap)
+		if not Booted then
+			Log("bootstrap error: %s", tostring(Ready))
+		end
+		if not Booted or not Ready then
 			task.wait(2)
 			continue
 		end
@@ -5449,6 +5984,31 @@ end
 
 Match.Pending = {}
 Match.LastAction = 0
+Match.CapsTried = false
+Match.Rejects = {}
+Match.Holds = {}
+Match.HoldSeconds = {}
+Match.UpgradeHolds = setmetatable({}, { __mode = "k" })
+
+function Match.Release(Spend)
+	local Index = table.find(Match.Pending, Spend)
+	if Index then
+		table.remove(Match.Pending, Index)
+	end
+end
+
+function Match.NoteReject(Entry)
+	local Uuid = Entry.Uuid
+	Match.Rejects[Uuid] = (Match.Rejects[Uuid] or 0) + 1
+	if Match.Rejects[Uuid] < 3 then
+		return
+	end
+	local Seconds = Match.HoldSeconds[Uuid] or 15
+	Match.Rejects[Uuid] = 0
+	Match.Holds[Uuid] = os.clock() + Seconds
+	Match.HoldSeconds[Uuid] = math.min(Seconds * 2, 120)
+	LogT("Place", "%s was refused 3 times - skipping it for %ds", tostring(Entry.UnitId), Seconds)
+end
 
 function Match.CanAct()
 	return os.clock() - Match.LastAction >= Config.ActionDelay
@@ -5480,12 +6040,14 @@ function Match.Money()
 end
 
 local function Reserve(Cost)
-	Match.Pending[#Match.Pending + 1] = {
+	local Spend = {
 		Cost = Cost,
 		Before = Account.Money() or 0,
 		At = os.clock(),
 	}
+	Match.Pending[#Match.Pending + 1] = Spend
 	Match.LastAction = os.clock()
+	return Spend
 end
 
 local function EquippedSlots()
@@ -6161,10 +6723,12 @@ function Match.TryPlace(Entry)
 	end
 	local Landing = Match.NearestNode(Cf.Position)
 	if Landing and Match.Busy(Landing) then
+		Match.Claim(Node, 5)
 		Why("busy:" .. Entry.UnitId, "place %s: landing node busy", Tag)
 		return false
 	end
 	if Match.PointOccupied(Cf.Position) then
+		Match.Claim(Node, 5)
 		Why("occupied:" .. Entry.UnitId, "place %s: another unit hitbox covers the spot", Tag)
 		return false
 	end
@@ -6180,14 +6744,20 @@ function Match.TryPlace(Entry)
 		return false
 	end
 	if Match.Blocked(Cf.Position) then
+		Match.Claim(Node, 30)
 		Why("blocked", "place %s: bounds/road blocks the node", Tag)
 		return false
 	end
 
-	Reserve(Cost)
+	local Spend = Reserve(Cost)
 	local Before = #Match.Models()
 	local Ok, Result = Util.Call(10, InvokeServer, "spawn_unit", Entry.Uuid, Cf)
 	if not Ok or Result == false then
+		if Ok then
+			Match.Release(Spend)
+		end
+		Match.Claim(Node, 10)
+		Match.NoteReject(Entry)
 		Why("reject:place:" .. Entry.UnitId, "place %s: server rejected (ok=%s, result=%s)",
 			Tag, tostring(Ok), tostring(Result))
 		return false
@@ -6201,6 +6771,13 @@ function Match.TryPlace(Entry)
 	if Landing then
 		Match.Claim(Landing, Config.ClaimSeconds)
 	end
+	if #Match.Models() > Before then
+		Match.Rejects[Entry.Uuid] = nil
+		Match.HoldSeconds[Entry.Uuid] = nil
+	else
+		Match.Claim(Node, 10)
+		Match.NoteReject(Entry)
+	end
 	local CapText = tostring(Match.SpawnCap(Entry.UnitId, Entry.Uuid))
 	if Match.GlobalCapOf(Entry.UnitId) then
 		CapText = CapText .. " global/all-players"
@@ -6213,6 +6790,9 @@ function Match.TryPlace(Entry)
 end
 
 function Match.PlaceTick()
+	if not Match.CanAct() then
+		return false
+	end
 	local Counts, Combat = Match.Counts()
 	local AllCounts = Match.AllCounts()
 	local FarmsAllowed = Combat >= Config.MinCombatFirst
@@ -6222,10 +6802,16 @@ function Match.PlaceTick()
 		local Cap = GlobalCap or Match.SpawnCap(Entry.UnitId, Entry.Uuid)
 		local Used = GlobalCap and (AllCounts[Entry.UnitId] or 0)
 			or (Counts[Entry.UnitId] or 0)
-		if Cap and Used < Cap and (not Entry.Farm or FarmsAllowed) then
+		if not Cap and Match.CapsTried then
+			Cap = math.huge
+		end
+		if Cap and Used < Cap and (not Entry.Farm or FarmsAllowed)
+			and os.clock() >= (Match.Holds[Entry.Uuid] or 0) then
 			local Cost = Match.UnitCost(Entry.UnitId)
 			if Cost and Money >= Cost then
-				return Match.TryPlace(Entry)
+				if Match.TryPlace(Entry) or not Match.CanAct() then
+					return true
+				end
 			end
 		end
 	end
@@ -6284,7 +6870,8 @@ function Match.UpgradeTick()
 		local UnitId = Match.UnitIdOf(Model)
 		local Level = tonumber(StatValue(Model, "upgrade"))
 		local Max = tonumber(StatValue(Model, "max_upgrade"))
-		if UnitId and Level and (not Max or Level < Max) and NextUpgradeCost(UnitId, Level) then
+		local Held = os.clock() < (Match.UpgradeHolds[Model] or 0)
+		if UnitId and Level and not Held and (not Max or Level < Max) and NextUpgradeCost(UnitId, Level) then
 			Candidates[#Candidates + 1] = {
 				Model = Model,
 				Uuid = tostring(Uuid or "?"),
@@ -6332,15 +6919,17 @@ function Match.UpgradeTick()
 	Why("upchoose", "upgrade target %s | lvl %d -> %d | cost %d | money %d | pos @%s",
 		Tag, ChosenLevel, ChosenLevel + 1, ChosenCost, Money,
 		Chosen.Pos and string.format("%.1f,%.1f", Chosen.Pos.X, Chosen.Pos.Z) or "?")
-	Reserve(ChosenCost)
-	local Ok, Result = pcall(function()
-		return InvokeServer("upgrade_unit_ingame", Chosen.Model)
-	end)
+	local Spend = Reserve(ChosenCost)
+	local Ok, Result = Util.Call(10, InvokeServer, "upgrade_unit_ingame", Chosen.Model)
 	if Ok and Result ~= false then
 		LogT("Upgrade", "%s %d -> %d | cost %d | money %d -> %d | model %s",
 			Tag, ChosenLevel, ChosenLevel + 1, ChosenCost, Money, Match.Money(), Chosen.Model.Name)
 		return 1
 	end
+	if Ok then
+		Match.Release(Spend)
+	end
+	Match.UpgradeHolds[Chosen.Model] = os.clock() + 5
 	Why("reject:up", "upgrade %s: server rejected (ok=%s, result=%s)",
 		Tag, tostring(Ok), tostring(Result))
 	return 0
@@ -6359,6 +6948,10 @@ function Match.Reset(Reason)
 	Match.LastScan = -100
 	Match.Pending = {}
 	Match.LastAction = 0
+	Match.Rejects = {}
+	Match.Holds = {}
+	Match.HoldSeconds = {}
+	Match.UpgradeHolds = setmetatable({}, { __mode = "k" })
 	LastWhy = {}
 	LogT("Scan", "new map (%s) - state reset", tostring(Reason))
 end
@@ -6448,8 +7041,6 @@ local function VoteStartTick()
 end
 
 function Match.Votes()
-	VoteStartTick()
-
 	if Config.VoteSkip then
 		local Gui = PlayerGui:FindFirstChild("VoteSkip")
 		if Gui and Gui:IsA("ScreenGui") and Gui.Enabled then
@@ -6477,7 +7068,7 @@ function Match.RunKind()
 		return "infinite"
 	end
 	local Id = LevelData and tostring(LevelData.id or "")
-	if Id ~= "" then
+	if Id and Id ~= "" then
 		if Id == Lobby.Act6Stage() then
 			return "act6"
 		end
@@ -6561,7 +7152,12 @@ function Match.Run()
 	LogT("Match", "entered match mode | kind=%s level=%s",
 		tostring(Match.RunKind()), tostring(Loader.LevelData and Loader.LevelData.id))
 	if Config.FpsBoost then
-		Fps.Apply()
+		task.spawn(function()
+			local Ok, Err = pcall(Fps.Apply)
+			if not Ok then
+				Log("fps boost error: %s", tostring(Err))
+			end
+		end)
 	end
 	Match.Init()
 	Match.Settings()
@@ -6569,15 +7165,29 @@ function Match.Run()
 	local LastSettings = os.clock()
 	task.spawn(function()
 		for Attempt = 1, 12 do
+			if Util.Stopping() then
+				return
+			end
 			Match.RefreshSlots()
+			local Unknown = 0
+			for Uuid in pairs(Match.Slots) do
+				local UnitId = UnitIdForUuid(Uuid)
+				if UnitId and not Match.GlobalCapOf(UnitId) and not Match.SpawnCap(UnitId, Uuid) then
+					Unknown += 1
+				end
+			end
 			if Util.Count(Match.Slots) > 0 then
-				Match.DiscoverCaps()
-				if Util.Count(Match.Caps) == Util.Count(Match.Slots) then
+				if Unknown == 0 then
 					break
+				end
+				local Ok, Err = pcall(Match.DiscoverCaps)
+				if not Ok then
+					LogT("Caps", "discovery error: %s", tostring(Err))
 				end
 			end
 			task.wait(2)
 		end
+		Match.CapsTried = true
 	end)
 	if Config.StatsOverlay then
 		UI.Overlay()
@@ -6585,7 +7195,7 @@ function Match.Run()
 
 	if Config.VoteStart then
 		task.spawn(function()
-			while not Env.AAKaitunStop do
+			while not Util.Stopping() do
 				pcall(VoteStartTick)
 				task.wait(0.1)
 			end
@@ -6593,7 +7203,7 @@ function Match.Run()
 	end
 
 	local Handled = false
-	local LoseVoted = false
+	local LoseVoteAt = 0
 	local LastUi = 0
 	local WasActive = false
 	local WasFinished = false
@@ -6621,7 +7231,7 @@ function Match.Run()
 			if not WasActive then
 				WasActive = true
 				Handled = false
-				LoseVoted = false
+				LoseVoteAt = 0
 				Match.Reset("new match")
 				Match.ResetSeen = false
 				Match.HuntSeen = false
@@ -6636,11 +7246,11 @@ function Match.Run()
 			local RunKind = Match.RunKind()
 			local Gamemode = Loader.LevelData and Loader.LevelData._gamemode
 			local IsChallenge = RunKind == "challenge" or Gamemode == "challenge"
-			if not LoseVoted and Config.LoseWave > 0 and RunKind ~= "act6"
+			if os.clock() >= LoseVoteAt and Config.LoseWave > 0 and RunKind ~= "act6"
 				and not IsChallenge then
 				local Wave = Match.Wave()
 				if Wave and Wave >= Config.LoseWave then
-					LoseVoted = true
+					LoseVoteAt = os.clock() + 5
 					Util.Fire("vote_lose_game", true)
 					LogT("Vote", "lose at wave %d", Wave)
 				end
@@ -6663,7 +7273,7 @@ function Match.Run()
 				Util.Fire("teleport_back_to_lobby")
 				task.wait(2)
 				RejoinThisPlace()
-				return
+				PreGameSince = os.clock()
 			end
 			if Finished and not Handled then
 				Handled = true
@@ -6688,9 +7298,12 @@ Env.AAKaitun = {
 local function Main()
 	LoadState()
 	Account.AntiAfk()
-	if not Account.WaitSession(90) then
-		warn("[AA Kaitun] profile never loaded")
-		return
+	while not Account.WaitSession(90) do
+		if Util.Stopping() then
+			return
+		end
+		warn("[AA Kaitun] profile never loaded - rejoining")
+		RejoinThisPlace()
 	end
 
 	if Loader.IsLobby then
@@ -6703,4 +7316,12 @@ end
 local Ok, Err = xpcall(Main, debug.traceback)
 if not Ok then
 	warn("[AA Kaitun] fatal: " .. tostring(Err))
+	if not Env.AAKaitunStop then
+		task.wait(10)
+		RejoinThisPlace()
+	end
+end
+State.Stopped = true
+if RunningMarker then
+	RunningMarker:Destroy()
 end
