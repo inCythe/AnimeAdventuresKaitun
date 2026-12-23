@@ -3086,7 +3086,6 @@ function Lobby.ClaimChristmasCalendar()
 	end
 	local StartT = tonumber(Cal._start)
 	local EndT = tonumber(Cal._end)
-	local PlaySeconds = tonumber(Cal._play_seconds) or 3600
 	local LevelReq = tonumber(Cal._player_level_requirement) or 10
 	local CalendarId = tostring(Cal._login_calendar_id or "holiday2026")
 	if not (StartT and EndT and type(Cal.rewards) == "table") then
@@ -3101,21 +3100,14 @@ function Lobby.ClaimChristmasCalendar()
 	end
 	local function State()
 		local Lc = (Account.Profile().login_calendar or {})[CalendarId]
-		if type(Lc) ~= "table" then
-			return nil
-		end
-		local Play = Lc.play or {}
+		local Claimed = type(Lc) == "table" and Lc.days_claimed or {}
 		return {
 			Day = math.floor((workspace:GetServerTimeNow() - StartT) / 86400) + 1,
-			Seconds = tonumber(Play.s) or 0,
-			Claimed = Lc.days_claimed or {},
-			Count = Util.Count(Lc.days_claimed or {}),
+			Claimed = Claimed,
+			Count = Util.Count(Claimed),
 		}
 	end
 	local S = State()
-	if not S then
-		return
-	end
 	local Day = S.Day
 	if not (Cal.rewards[Day] or Cal.rewards[tostring(Day)]) then
 		return
@@ -3123,14 +3115,10 @@ function Lobby.ClaimChristmasCalendar()
 	if S.Claimed[Day] or S.Claimed[tostring(Day)] then
 		return
 	end
-	if S.Seconds < PlaySeconds then
-		return
-	end
-	LogT("Calendar", "christmas day %d claimable - invoking", Day)
+	LogT("Calendar", "christmas day %d not claimed yet - asking the server", Day)
 	Util.Invoke("claim_christmas_calendar_reward")
 	if Util.Changed(function()
-		local Fresh = State()
-		return Fresh and Fresh.Count or 0
+		return State().Count
 	end, S.Count, 3) then
 		Log("christmas calendar day %d claimed", Day)
 	end
