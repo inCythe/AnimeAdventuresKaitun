@@ -1191,8 +1191,7 @@ function UI.Overlay()
 		PaddingBottom = UDim.new(0, 10),
 	}, Content)
 
-	local StatsGrid, CodesGrid, PillMax, Middle, ColumnsLayout
-	local Sides = {}
+	local StatsGrid, TopGrid, CodesGrid, PillMax
 
 	local TOP_MARGIN = 44
 	local BOTTOM_MARGIN = 6
@@ -1203,23 +1202,13 @@ function UI.Overlay()
 	local function Rescale()
 		local View = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
 		local Aspect = View.X / math.max(View.Y, 1)
-		local Width, CodeCols, SideWidth
+		local Width, CodeCols
 		if Aspect < 0.8 then
-			Width, CodeCols, SideWidth = 420, 1, nil
-		elseif Aspect < 1.1 then
-			Width, CodeCols, SideWidth = 640, 3, nil
-		elseif Aspect < 1.6 then
-			Width, CodeCols, SideWidth = 960, 2, 200
+			Width, CodeCols = 420, 1
+		elseif Aspect < 1.35 then
+			Width, CodeCols = 640, 2
 		else
-			Width, CodeCols, SideWidth = 1180, 3, 230
-		end
-		if ColumnsLayout then
-			ColumnsLayout.FillDirection = SideWidth and Enum.FillDirection.Horizontal
-				or Enum.FillDirection.Vertical
-			Middle.Size = SideWidth and UDim2.new(1, -(SideWidth + 10) * 2, 0, 0) or UDim2.fromScale(1, 0)
-			for _, Side in ipairs(Sides) do
-				Side.Size = SideWidth and UDim2.fromOffset(SideWidth, 0) or UDim2.fromScale(1, 0)
-			end
+			Width, CodeCols = 880, 3
 		end
 		if Content.Size.X.Offset ~= Width then
 			Content.Size = UDim2.fromOffset(Width, 0)
@@ -1248,6 +1237,7 @@ function UI.Overlay()
 				Grid.CellPadding = Padding
 			end
 		end
+		SetGrid(TopGrid, CodeCols == 1 and 1 or 2, 54, 8, 8)
 		SetGrid(StatsGrid, 2, 52, 8, 8)
 		SetGrid(CodesGrid, CodeCols, 30, 6, 6)
 		local Current = math.max(Scale.Scale, 0.01)
@@ -1348,24 +1338,62 @@ function UI.Overlay()
 		Text = "",
 	})
 
-	local Columns = New("Frame", {
+	local TopRow = New("Frame", {
 		LayoutOrder = 3,
 		Size = UDim2.fromScale(1, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1,
 	}, Content)
-	Middle = New("Frame", {
-		LayoutOrder = 2,
-		Size = UDim2.fromScale(1, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundTransparency = 1,
-	}, Columns)
-	New("UIListLayout", {
-		Padding = UDim.new(0, 10),
+	TopGrid = New("UIGridLayout", {
+		CellSize = UDim2.new(0.5, -4, 0, 54),
+		CellPadding = UDim2.fromOffset(8, 8),
 		SortOrder = Enum.SortOrder.LayoutOrder,
-	}, Middle)
+		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalAlignment = Enum.HorizontalAlignment.Left,
+	}, TopRow)
+	local TopCards = {}
+	for Index, Entry in ipairs({
+		{ "Pity", "Banner pity", "New banner in" },
+		{ "Challenges", "Challenges", "Next reset in" },
+	}) do
+		local Card = New("Frame", {
+			LayoutOrder = Index,
+			BackgroundColor3 = Theme.Panel,
+			BackgroundTransparency = 0.1,
+			BorderSizePixel = 0,
+		}, TopRow)
+		Round(Card, 14)
+		GradientStroke(Card, 1.5)
+		New("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14) }, Card)
+		local function Text(Caption, Side, Share, TextSize)
+			local Right = Side == 1
+			local Align = Right and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left
+			Label(Card, {
+				AnchorPoint = Vector2.new(Side, 0),
+				Position = UDim2.new(Side, 0, 0, 8),
+				Size = UDim2.new(Share, 0, 0, 14),
+				Font = Enum.Font.GothamMedium,
+				TextSize = 11,
+				TextColor3 = Theme.Muted,
+				TextXAlignment = Align,
+				Text = Caption,
+			})
+			local Value = Label(Card, {
+				AnchorPoint = Vector2.new(Side, 0),
+				Position = UDim2.new(Side, 0, 0, 24),
+				Size = UDim2.new(Share, 0, 0, 22),
+				Font = Enum.Font.GothamBold,
+				TextScaled = true,
+				TextXAlignment = Align,
+				Text = "-",
+			})
+			New("UITextSizeConstraint", { MaxTextSize = TextSize, MinTextSize = 8 }, Value)
+			return Value
+		end
+		TopCards[Entry[1]] = { Value = Text(Entry[2], 0, 0.65, 18), Timer = Text(Entry[3], 1, 0.35, 14) }
+	end
 
-	local function Section(Order, Title, Parent)
+	local function Section(Order, Title)
 		local Frame = New("Frame", {
 			LayoutOrder = Order,
 			Size = UDim2.new(1, 0, 0, 0),
@@ -1373,7 +1401,7 @@ function UI.Overlay()
 			BackgroundColor3 = Theme.Panel,
 			BackgroundTransparency = 0.1,
 			BorderSizePixel = 0,
-		}, Parent or Middle)
+		}, Content)
 		Round(Frame, 16)
 		GradientStroke(Frame, 1.5)
 		New("UIPadding", {
@@ -1417,10 +1445,10 @@ function UI.Overlay()
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 		}, Frame)
-		return Body, Right, Frame
+		return Body, Right
 	end
 
-	local StatsBody = Section(3, "Account")
+	local StatsBody = Section(4, "Account")
 	StatsGrid = New("UIGridLayout", {
 		CellSize = UDim2.new(0.5, -4, 0, 52),
 		CellPadding = UDim2.fromOffset(8, 8),
@@ -1607,52 +1635,6 @@ function UI.Overlay()
 	local ValueRemnants = AddCard(5, "Star Remnants", Icons.Remnants)
 	local ValueLimited = AddCard(6, "Limited Remnants", Icons.Remnants)
 
-	local StatusRows = {}
-	for SideIndex, Side in ipairs({
-		{ Title = "Hunt", Order = 1, Rows = { { "Hunt", "Status" }, { "Pity", "Pity" }, { "Compass", "Compass" } } },
-		{ Title = "Up next", Order = 3, Rows = {
-			{ "Traits", "Traits" }, { "Challenges", "Challenges" }, { "Daily", "Daily reward" },
-		} },
-	}) do
-		local Body, _, Frame = Section(Side.Order, Side.Title, Columns)
-		Sides[SideIndex] = Frame
-		New("UIListLayout", {
-			Padding = UDim.new(0, 8),
-			SortOrder = Enum.SortOrder.LayoutOrder,
-		}, Body)
-		for Index, Entry in ipairs(Side.Rows) do
-			local Row = New("Frame", {
-				LayoutOrder = Index,
-				Size = UDim2.new(1, 0, 0, 54),
-				BackgroundTransparency = 1,
-			}, Body)
-			Label(Row, {
-				Size = UDim2.new(1, 0, 0, 16),
-				Font = Enum.Font.GothamMedium,
-				TextSize = 11,
-				TextColor3 = Theme.Muted,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				Text = Entry[2],
-			})
-			local Value = Label(Row, {
-				Position = UDim2.fromOffset(0, 17),
-				Size = UDim2.new(1, 0, 0, 36),
-				Font = Enum.Font.GothamBold,
-				TextScaled = true,
-				TextWrapped = true,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				TextYAlignment = Enum.TextYAlignment.Top,
-				Text = "-",
-			})
-			New("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9 }, Value)
-			StatusRows[Entry[1]] = Value
-		end
-	end
-	ColumnsLayout = New("UIListLayout", {
-		Padding = UDim.new(0, 10),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-	}, Columns)
-	Rescale()
 	local StatusTones = {
 		Good = Theme.Good, Bad = Theme.Bad, Wait = Theme.Warn, Active = Theme.Accent, Idle = Theme.Text,
 	}
@@ -1791,15 +1773,15 @@ function UI.Overlay()
 					BorderSizePixel = 0,
 				}, Chip)
 				Round(ChipDot, 4)
-				local CodeText = Label(Chip, {
+				Label(Chip, {
 					LayoutOrder = 2,
 					Size = UDim2.new(1, -70, 1, 0),
 					Font = Enum.Font.GothamMedium,
-					TextScaled = true,
+					TextSize = 11,
+					TextTruncate = Enum.TextTruncate.AtEnd,
 					TextXAlignment = Enum.TextXAlignment.Left,
 					Text = Code,
 				})
-				New("UITextSizeConstraint", { MaxTextSize = 11, MinTextSize = 8 }, CodeText)
 				local ChipStatus = Label(Chip, {
 					LayoutOrder = 3,
 					Size = UDim2.new(0, 50, 1, 0),
@@ -1912,14 +1894,8 @@ function UI.Overlay()
 		local Gems = Account.Gems()
 		local Up = math.floor(tick() - StartedAt)
 
-		local OkServer, ServerNow = pcall(function()
-			return workspace:GetServerTimeNow()
-		end)
-		local Now = (OkServer and tonumber(ServerNow)) and ServerNow or os.time()
-		local ChallengeRemain = 1800 - (Now % 1800)
-		Sub.Text = ("%s   ·   %02d:%02d:%02d   ·   Challenges %02d:%02d"):format(
-			Player.Name, math.floor(Up / 3600), math.floor(Up / 60) % 60, Up % 60,
-			math.floor(ChallengeRemain / 60), math.floor(ChallengeRemain % 60))
+		Sub.Text = ("%s   ·   %02d:%02d:%02d"):format(
+			Player.Name, math.floor(Up / 3600), math.floor(Up / 60) % 60, Up % 60)
 		local Running = Config.Enabled ~= false
 		local Parts = { Running and "RUNNING" or "PAUSED", Loader.IsLobby and "Lobby" or "Match" }
 		local WaveValue = workspace:FindFirstChild("_wave_num")
@@ -1975,10 +1951,11 @@ function UI.Overlay()
 		local StatusOk, Status = pcall(function()
 			return UI.Status()
 		end)
-		for Key, Value in pairs(StatusRows) do
-			local Entry = StatusOk and Status[Key] or { "Loading", "Idle" }
-			Value.Text = Entry[1]
-			Value.TextColor3 = StatusTones[Entry[2]]
+		for Key, Card in pairs(TopCards) do
+			local Entry = StatusOk and Status[Key] or { "Loading", "Idle", "-" }
+			Card.Value.Text = Entry[1]
+			Card.Value.TextColor3 = StatusTones[Entry[2]]
+			Card.Timer.Text = Entry[3]
 		end
 
 		local Endgame = math.max(Config.TargetLevel, 1)
@@ -5377,96 +5354,32 @@ end
 function UI.Status()
 	local function Clock(Seconds)
 		Seconds = math.max(math.floor(Seconds), 0)
-		if Seconds >= 3600 then
-			return ("%dh %02dm"):format(Seconds // 3600, Seconds % 3600 // 60)
-		end
 		return ("%02d:%02d"):format(Seconds // 60, Seconds % 60)
 	end
-	local Out = {}
+	local Count, Goal, _, Left = Lobby.Pity()
 	local Target = Account.CompassUnit()
-	local Name = Target and Account.UnitName(Target) or "unit"
-	local Needed, Rolls, Count, _, Left = Lobby.HuntCost()
-	local _, Goal = Lobby.Pity()
-	local Ready, Reason = Lobby.HuntState()
 	local Level = Account.Level()
-	local Owned = Reason == "owned"
-
-	if State.HuntActive then
-		Out.Hunt = { ("Rolling for %s, up to %d x10 left"):format(Name, Rolls), "Active" }
-	elseif Reason == "off" then
-		Out.Hunt = { "Off", "Idle" }
-	elseif Owned then
-		Out.Hunt = { ("Got %s"):format(Name), "Good" }
-	elseif Reason == "compass" then
-		Out.Hunt = { "Waiting for the compass pick", "Bad" }
-	elseif Reason == "paused" then
-		Out.Hunt = { ("Summons ignored, retry in %s"):format(Clock(Lobby.HuntPausedUntil - os.clock())), "Bad" }
-	elseif Reason == "gems" then
-		Out.Hunt = { ("Needs %s more gems"):format(Webhook.Number(Needed - Account.Gems())), "Wait" }
-	elseif Reason == "window" then
-		local Minute = ServerMinute()
-		Out.Hunt = { ("Starts in %s"):format(Clock(Minute < 1 and Left - 3540 or Left + 60)), "Wait" }
-	else
-		Out.Hunt = { Ready and Loader.IsLobby and "Starting now" or "Ready, starts after this match", "Active" }
-	end
-
-	Out.Pity = { ("%d / %d, new banner in %s"):format(Count, Goal, Clock(Left)), "Idle" }
-
-	if Owned then
-		Out.Compass = { "Done", "Good" }
-	elseif CompassPickSet() then
-		Out.Compass = { ("Set to %s"):format(Name), "Good" }
-	else
-		Out.Compass = { HasCompassItem() and "Ready to use" or "Waiting for the compass", "Wait" }
-	end
-
-	local Record = Target and State.TraitRoll and State.TraitRoll[Target]
-	local Hit = Target and UI.KeptTrait(Target)
-	if not AutoTraitEnabled() then
-		Out.Traits = { "Off", "Idle" }
-	elseif Hit or (Record and Record.doneAt) then
-		Out.Traits = { Hit and ("Got %s"):format(Hit.label) or "Done", "Good" }
-	elseif not Owned then
-		Out.Traits = { ("After getting %s"):format(Name), "Wait" }
-	elseif Level < Config.TargetLevel then
-		Out.Traits = { ("At level %d, now %d"):format(Config.TargetLevel, Level), "Wait" }
-	elseif not Lobby.NeedTraitRoll() then
-		Out.Traits = { "Out of rerolls", "Wait" }
-	elseif State.DailyPending then
-		Out.Traits = { "After the daily challenge", "Wait" }
-	else
-		Out.Traits = { Loader.IsLobby and "Rolling next" or "Ready, rolls in the lobby", "Active" }
-	end
-
-	local SlotLeft = Left % 1800
+	local Slot = Lobby.Slot()
+	local Text, Tone = "Pending", "Wait"
 	if Config.DoChallenges ~= true then
-		Out.Challenges = { "Off", "Idle" }
+		Text, Tone = "Off", "Idle"
 	elseif State.Current and State.Current.Kind == "challenge" then
-		Out.Challenges = { "In progress", "Active" }
-	elseif Config.ChallengesOnlyAfterCompass and not Owned then
-		Out.Challenges = { ("After getting %s"):format(Name), "Wait" }
+		Text, Tone = "In progress", "Active"
+	elseif Config.ChallengesOnlyAfterCompass and not (Target and Account.HasUnit(Target)) then
+		Text = ("After %s"):format(Target and Account.UnitName(Target) or "compass unit")
 	elseif Level < Config.NormalChallengeLevel then
-		Out.Challenges = { ("At level %d, now %d"):format(Config.NormalChallengeLevel, Level), "Wait" }
-	elseif State.ChallengesSkippedSlot ~= nil and State.ChallengesSkippedSlot == Lobby.Slot() then
-		Out.Challenges = { ("Join failed, retry in %s"):format(Clock(SlotLeft)), "Bad" }
-	elseif State.DailyPending and State.DailySkippedSlot ~= Lobby.Slot() then
-		Out.Challenges = { "Daily is next", "Wait" }
-	elseif State.NormalDoneSlot ~= nil and State.NormalDoneSlot == Lobby.Slot() then
-		Out.Challenges = { ("Done, next in %s"):format(Clock(SlotLeft)), "Good" }
-	else
-		Out.Challenges = { "Normal is pending", "Wait" }
+		Text = ("At level %d"):format(Config.NormalChallengeLevel)
+	elseif State.ChallengesSkippedSlot ~= nil and State.ChallengesSkippedSlot == Slot then
+		Text, Tone = "Join failed", "Bad"
+	elseif State.DailyPending and State.DailySkippedSlot ~= Slot then
+		Text = "Daily pending"
+	elseif State.NormalDoneSlot ~= nil and State.NormalDoneSlot == Slot then
+		Text, Tone = "Done", "Good"
 	end
-
-	local Last = tonumber(Account.Profile().last_daily_reward_claimed_time) or 0
-	local DailyLeft = Last + (tonumber(GameplaySettings.DAILY_REWARD_WAIT) or 82800) - os.time()
-	if Config.Claims == false then
-		Out.Daily = { "Off", "Idle" }
-	elseif DailyLeft > 0 then
-		Out.Daily = { ("Claimed, next in %s"):format(Clock(DailyLeft)), "Good" }
-	else
-		Out.Daily = { "Ready, claims in the lobby", "Wait" }
-	end
-	return Out
+	return {
+		Pity = { ("%d / %d"):format(Count, Goal), "Idle", Clock(Left) },
+		Challenges = { Text, Tone, Clock(Left % 1800) },
+	}
 end
 
 function Lobby.Plan()
