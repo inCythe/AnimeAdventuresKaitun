@@ -201,7 +201,6 @@ local Config = {
 		{ "SORRY4SHUTDOWN", 20 },
 		{ "MATCHMAKINGFIX1226", 20 },
 		{ "HEAVENSSTADIUM", 20 },
-		{ "CHRISTMAS26", 20 },
 	},
 	Claims = true,
 	AcceptMissions = true,
