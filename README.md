@@ -162,7 +162,7 @@ Keys actually read from `getgenv().Kaitun`: `TargetLevel`, `CompassUnit`, `Team`
 
 The **only UI** — a full black-screen dashboard in **both lobby and matches**, with a toggle button at the **top-center** of the screen. There is no separate lobby status card.
 
-Two boxes above the cards show the banner pity with the time to the next banner, and the challenge state with the time to the next reset. Card order: **Compass** (picked unit name, auto-scaled) → **Trait** → Gems → Reroll Tokens → Star Remnants → Limited Remnants. Progress bars (level / gems-to-hunt) have their text inside the bar. Redeemed codes are listed below with green `Done` / red `Pending` chips, redeemed ones sorted first, and update instantly on redemption.
+Two boxes above the cards show the banner pity with the time to the next banner, and the challenge state with the time to the next reset. A running challenge shows as `Daily in progress` or `Normal in progress`. Card order: **Compass** (picked unit name, auto-scaled) → **Trait** → Gems → Reroll Tokens → Star Remnants → Limited Remnants. Progress bars (level / gems-to-hunt) have their text inside the bar. Redeemed codes are listed below with green `Done` / red `Pending` chips, redeemed ones sorted first, and update instantly on redemption.
 
 The panel checks its values 10 times a second and redraws as soon as one changes (codes, gems, level, tokens, remnants, compass, trait, wave, activity). The panel fits any screen: it auto-scales, uses a compact 2-column Account grid, 3-column codes grid, and reserves a top margin so the toggle never covers the header. Its background turns vibrant while the compass unit has Unique or any trait in `TraitKeep`.
 

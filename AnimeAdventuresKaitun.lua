@@ -1903,7 +1903,11 @@ function UI.Overlay()
 		if State.HuntActive then
 			Parts[#Parts + 1] = "Hunting"
 		elseif Current and Current.Kind then
-			Parts[#Parts + 1] = ActivityNames[Current.Kind] or tostring(Current.Kind)
+			local Name = ActivityNames[Current.Kind] or tostring(Current.Kind)
+			if Current.Kind == "challenge" and Current.Mode then
+				Name = Current.Mode == "daily" and "Daily challenge" or "Normal challenge"
+			end
+			Parts[#Parts + 1] = Name
 		end
 		PillText.Text = table.concat(Parts, "   ·   ")
 		Dot.BackgroundColor3 = Running and Theme.Good or Theme.Warn
@@ -5349,7 +5353,9 @@ function UI.Status()
 	if Config.DoChallenges ~= true then
 		Text, Tone = "Off", "Idle"
 	elseif State.Current and State.Current.Kind == "challenge" then
-		Text, Tone = "In progress", "Active"
+		local Mode = State.Current.Mode
+		Text = Mode == "daily" and "Daily in progress" or Mode == "normal" and "Normal in progress" or "In progress"
+		Tone = "Active"
 	elseif Config.ChallengesOnlyAfterCompass and not (Target and Account.HasUnit(Target)) then
 		Text = ("After %s"):format(Target and Account.UnitName(Target) or "compass unit")
 	elseif Level < Config.NormalChallengeLevel then
