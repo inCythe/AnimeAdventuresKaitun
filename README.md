@@ -85,10 +85,9 @@ getgenv().Kaitun = {
 	RedeemedCodes = {},        -- auto-managed: social-gated codes are saved here
 	Codes = {                  -- { code, minimum level }
 		{ "SUMMERCOMEBACK", 20 }, { "CELESTIALCOMPASSU21" },
-		{ "AACOMEBACK", 10 }, { "UPDATESOON5189" },
-		{ "MILLIONFAVES", 20 }, { "NIGHTMAREARENA", 20 },
-		{ "SORRY4SHUTDOWN", 20 }, { "MATCHMAKINGFIX1226", 20 },
-		{ "HEAVENSSTADIUM", 20 },
+		{ "NIGHTMAREARENA", 20 }, { "SORRY4SHUTDOWN", 20 },
+		{ "MATCHMAKINGFIX1226", 20 }, { "HEAVENSSTADIUM", 20 },
+		{ "CHRISTMAS26", 20 },
 	},
 	Claims = true,             -- daily / missions / levels / quests /
 	                           -- christmas calendar / battlepass
